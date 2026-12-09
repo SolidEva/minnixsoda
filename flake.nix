@@ -53,12 +53,40 @@
       overlays.default = import ./nix/overlay.nix;
 
       apps = forAllSystems (
-        system: _pkgs: rec {
+        system: pkgs: rec {
           sodabox = {
             type = "app";
             program = "${self.packages.${system}.sodabox}/bin/soda";
           };
           default = sodabox;
+          # Refreshes the vendored lock files: the guest's npins pins
+          # (guest-default/npins), this flake's flake.lock and Cargo.lock.
+          #   nix run .#update-deps            # all of them
+          update-deps = {
+            type = "app";
+            program =
+              let
+                root = pkgs.writeShellApplication {
+                  name = "update-deps";
+                  runtimeInputs = [
+                    pkgs.npins
+                    pkgs.git
+                    pkgs.cargo
+                  ];
+                  text = ''
+                    set -euo pipefail
+                    echo "==> npins update: guest-default/npins"
+                    npins --directory guest-default/npins update
+                    echo "==> nix flake update"
+                    nix flake update
+                    echo "==> cargo update"
+                    cargo update
+                    echo "Done. Review the diffs (sources.json / flake.lock / Cargo.lock) before committing."
+                  '';
+                };
+              in
+              "${root}/bin/update-deps";
+          };
         }
       );
 
@@ -86,6 +114,7 @@
                 openssh
                 rsync
                 git
+                npins
                 go-grip
                 excalidraw-cli
               ]);
