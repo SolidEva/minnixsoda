@@ -29,7 +29,8 @@ pub enum Event {
         #[serde(default)]
         answers: Vec<String>,
         ttl: u32,
-        /// Why a refused query was refused.
+        /// Why a query was refused — or, for an allowed one, why it carries a
+        /// note (an address cap cut the answers, or no AAAA record exists).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reason: Option<RefusalReason>,
     },
@@ -151,6 +152,9 @@ pub enum RefusalReason {
     EntriesLimit,
     /// Likewise, at the `max_ephemeral_bytes` size cap.
     BytesLimit,
+    /// An AAAA lookup came back NOERROR but with no AAAA record in the
+    /// answer — the name simply has no v6 address published.
+    NoAaaaRecord,
 }
 
 impl RefusalReason {
@@ -165,6 +169,7 @@ impl RefusalReason {
             RefusalReason::NoAccess => "no access",
             RefusalReason::EntriesLimit => "policy.limits.max_ephemeral_entries limit exceeded",
             RefusalReason::BytesLimit => "policy.limits.max_ephemeral_bytes limit exceeded",
+            RefusalReason::NoAaaaRecord => "no AAAA record",
         }
     }
 }

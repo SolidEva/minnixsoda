@@ -426,14 +426,23 @@ impl QueryHandler for FilteringResolver {
 
             // Allowed: report the name, the IPs it authorized into the ephemeral
             // egress set, and the soonest TTL those entries expire at — plus the
-            // cap, if one kept addresses from the guest.
+            // cap, if one kept addresses from the guest. An AAAA lookup the
+            // upstream answered with no AAAA record would otherwise render as a
+            // bare, puzzling `DNS-OK`, so it carries that reason too.
+            let reason = cap.or_else(|| {
+                let no_record = qtype == TYPE_AAAA
+                    && !answers
+                        .iter()
+                        .any(|a| matches!(a.data, RecordData::Aaaa(_)));
+                no_record.then_some(RefusalReason::NoAaaaRecord)
+            });
             events.emit(Event::Dns {
                 ts: now_ts(),
                 verdict: DnsVerdict::Allowed,
                 qname: name,
                 answers: answers.iter().filter_map(answer_ip).collect(),
                 ttl: answers.iter().map(|a| a.ttl).min().unwrap_or(0),
-                reason: cap,
+                reason,
             });
 
             Response::Packet(wire::build_response(&query, parsed.rcode, &answers))
@@ -1115,6 +1124,59 @@ mod tests {
                 assert_eq!(qname, "evil.test");
                 assert!(answers.is_empty());
                 assert_eq!(ttl, 0);
+            }
+            other => panic!("unexpected event: {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn aaaa_with_no_answers_says_there_is_no_aaaa_record() {
+        // An upstream that answers every query with NOERROR and no records —
+        // what a name without a published AAAA address (most names today) looks like.
+        let sock = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let upstream = sock.local_addr().unwrap();
+        tokio::spawn(async move {
+            let mut buf = vec![0u8; 2048];
+            loop {
+                let Ok((n, peer)) = sock.recv_from(&mut buf).await else {
+                    break;
+                };
+                let Ok(q) = wire::parse_query(&buf[..n]) else {
+                    continue;
+                };
+                let _ = sock.send_to(&wire::build_response(&q, 0, &[]), peer).await;
+            }
+        });
+
+        let pol = VmPolicy {
+            rules: vec![Rule::Domain {
+                name: "allowed.test".into(),
+                scope: DomainScope::Subdomains,
+                ports: Some("443".into()),
+                proto: Some("tcp".into()),
+            }],
+            ..VmPolicy::default()
+        };
+        let al = shared(Allowlist::from_policy(&pol).unwrap());
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let r = FilteringResolver::new(&pol, al, vec![upstream])
+            .unwrap()
+            .with_events(Arc::new(ChannelEvents::new(tx)));
+
+        let q = wire::parse_query(&wire::build_query(0x66, "www.allowed.test", TYPE_AAAA).unwrap())
+            .unwrap();
+        let _ = r.handle(q, "127.0.0.1:1".parse().unwrap()).await;
+
+        match rx.try_recv().expect("a dns event") {
+            Event::Dns {
+                verdict,
+                answers,
+                reason,
+                ..
+            } => {
+                assert_eq!(verdict, DnsVerdict::Allowed);
+                assert!(answers.is_empty());
+                assert_eq!(reason, Some(RefusalReason::NoAaaaRecord));
             }
             other => panic!("unexpected event: {other:?}"),
         }
