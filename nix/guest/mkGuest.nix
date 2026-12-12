@@ -54,6 +54,11 @@ in
     initrd
     store
     ;
-  # Convenience passthru for the launcher.
-  kernelPath = "${kernel}/bzImage";
+
+  kernelPath = if pkgs.stdenv.hostPlatform.isAarch64 then
+    "${kernel}/Image"
+    else if pkgs.stdenv.hostPlatform.isx86_64 then
+    "${kernel}/bzImage"
+    else
+    throw "Unsupported architecture";
 }

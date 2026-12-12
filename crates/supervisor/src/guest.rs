@@ -159,8 +159,12 @@ impl BuiltGuest {
             debug_assert_eq!(attached.len(), 3, "home disk must land on /dev/vdd");
             attached.push(Disk::data(img));
         }
+
         GuestBoot {
+            #[cfg(target_arch = "x86_64")]
             kernel: self.kernel.join("bzImage"),
+            #[cfg(target_arch = "aarch64")]
+            kernel: self.kernel.join("Image"),
             initramfs: self.initrd.join("initrd"),
             cmdline: self.cmdline(),
             cpus,
@@ -208,7 +212,11 @@ mod tests {
             Some(PathBuf::from("/run/api.sock")),
             Serial::Stdio,
         );
+        #[cfg(target_arch = "x86_64")]
         assert_eq!(b.kernel, PathBuf::from("/nix/store/aaa-linux/bzImage"));
+        #[cfg(target_arch = "aarch64")]
+        assert_eq!(b.kernel, PathBuf::from("/nix/store/aaa-linux/Image"));
+
         assert_eq!(b.initramfs, PathBuf::from("/nix/store/bbb-initrd/initrd"));
         // Fixed order: store (vda, RO), config (vdb, RO), data (vdc, RW).
         assert_eq!(b.disks.len(), 3);
