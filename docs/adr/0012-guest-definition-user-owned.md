@@ -41,6 +41,14 @@ sodabox ships a **default `configuration.nix` + npins pin** so `create` works ou
 of the box; both are editable and user-owned. npins keeps this **flake-free** (no
 experimental features, and no requirement that the user has sodabox's flake).
 
+*Amended 2026-12-12 ([ADR-0022](0022-declarative-vms-nixos-module.md)).* A NixOS
+host module is a second, **declarative** authoring path: it *generates* the same
+inputs (a `configuration.nix` and a pinned `nixpkgs`) from the host configuration
+instead of materializing editable files. For a VM declared there, the generated
+inputs are authoritative and the config dir is not consulted; user-created VMs
+keep this ADR's workflow unchanged, and the build contract below is the same
+for both.
+
 ## Details
 
 ### Layout — user inputs only (materialized into the config dir)

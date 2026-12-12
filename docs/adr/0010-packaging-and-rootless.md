@@ -46,6 +46,10 @@ builds. The flake runs on **any Linux host with Nix installed**; the host does
 - `apps.sodabox` for `nix run`; optional `nix profile install`.
 - Optional `homeManagerModules` / `systemd --user` unit template for convenience
   (never a system-level unit).
+  *Amended 2026-12-12 ([ADR-0022](0022-declarative-vms-nixos-module.md)).* A NixOS
+  host module may generate opt-in, per-VM **system-level units that immediately
+  drop to the configured unprivileged user** (`sodabox.vms.<name>.autoStart`);
+  every sodabox process still runs unprivileged, and hosts remain any Linux.
 
 ### Rootless posture (summary; enforced across ADRs)
 
