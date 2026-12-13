@@ -189,9 +189,30 @@ pub fn vm_config_dir(vm: &str) -> PathBuf {
     guests_root().join(vm)
 }
 
-/// The guest input dir sodabox builds for `vm`: the VM's own if it has a
+/// The guest input dir sodabox builds for `vm`: the generated `guest/` of a VM
+/// declared in the host config (ADR-0022), else the VM's own if it has a
 /// `configuration.nix`, else the shared default (ADR-0012).
 pub fn resolve_guest_dir(vm: &str) -> PathBuf {
+    resolve_guest_dir_with(&system_root(), vm)
+}
+
+/// [`resolve_guest_dir`] against an explicit definitions root (hermetic;
+/// used by tests and the NixOS test fixture).
+///
+/// A declared VM's rendered `guest/` input wins outright: the host config is
+/// authoritative for what runs inside (ADR-0022), so the user's
+/// `guests/<vm>/` and `shared/` are not consulted for it — hand-editing a
+/// declared VM's guest is not a thing. Want to hand-edit a guest? Don't
+/// declare that VM.
+///
+/// Like the per-VM case, the check keys on the rendered input
+/// (`guest/configuration.nix`), not on `definition.toml`: the module renders
+/// both side by side, so a declared VM always resolves from the definition.
+pub fn resolve_guest_dir_with(system_root: &Path, vm: &str) -> PathBuf {
+    let defined = system_root.join("vms").join(vm).join("guest");
+    if defined.join("configuration.nix").is_file() {
+        return defined;
+    }
     let over = vm_config_dir(vm);
     if over.join("configuration.nix").is_file() {
         over
@@ -324,5 +345,122 @@ mod tests {
             PathBuf::from("/tmp/definitions-fixture/vms/agent")
         );
         std::env::remove_var(SYSTEM_DIR_ENV);
+    }
+
+    /// Scratch base for the guest-resolution tests: `<base>/defs/` is passed
+    /// to [`resolve_guest_dir_with`] as the definitions root, `<base>/config/`
+    /// is what [`ConfigHomeGuard`] points `XDG_CONFIG_HOME` at. Callers must
+    /// hold `ENV_LOCK` — the guard mutates process-global env.
+    fn guest_fixture(tag: &str) -> PathBuf {
+        let base =
+            std::env::temp_dir().join(format!("sodabox-guests-{tag}-{}", std::process::id()));
+        let _ = remove_dir_quiet(&base);
+        std::fs::create_dir_all(base.join("defs")).unwrap();
+        std::fs::create_dir_all(base.join("config")).unwrap();
+        base
+    }
+
+    /// Lay down a guest input (`configuration.nix`) at `dir`.
+    fn write_guest_input(dir: &Path) {
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(dir.join("configuration.nix"), "# guest input\n").unwrap();
+    }
+
+    /// Point `XDG_CONFIG_HOME` at `config` until dropped, restoring whatever
+    /// was set before. Only take while holding `ENV_LOCK`.
+    struct ConfigHomeGuard(Option<std::ffi::OsString>);
+
+    impl ConfigHomeGuard {
+        fn set(config: &Path) -> ConfigHomeGuard {
+            let guard = ConfigHomeGuard(std::env::var_os("XDG_CONFIG_HOME"));
+            std::env::set_var("XDG_CONFIG_HOME", config);
+            guard
+        }
+    }
+
+    impl Drop for ConfigHomeGuard {
+        fn drop(&mut self) {
+            match self.0.take() {
+                Some(v) => std::env::set_var("XDG_CONFIG_HOME", v),
+                None => std::env::remove_var("XDG_CONFIG_HOME"),
+            }
+        }
+    }
+
+    #[test]
+    fn a_declared_vms_guest_input_wins_over_user_layers() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        let base = guest_fixture("defined");
+        let _env = ConfigHomeGuard::set(&base.join("config"));
+        // All three layers exist; only the definition's generated guest/ is
+        // consulted (ADR-0022: the host config is authoritative for what runs
+        // inside — neither `guests/<vm>/` nor `shared/` shadows it).
+        let defined = base.join("defs/vms/agent/guest");
+        write_guest_input(&defined);
+        write_guest_input(&base.join("config/sodabox/guests/agent"));
+        write_guest_input(&base.join("config/sodabox/shared"));
+        assert_eq!(resolve_guest_dir_with(&base.join("defs"), "agent"), defined);
+        let _ = remove_dir_quiet(&base);
+    }
+
+    #[test]
+    fn the_vm_layer_wins_over_shared_when_not_declared() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        let base = guest_fixture("vm-layer");
+        let _env = ConfigHomeGuard::set(&base.join("config"));
+        // An empty definitions root: nothing is declared, so ADR-0012's rule
+        // stands unchanged — the VM's own layer beats the shared default.
+        let own = base.join("config/sodabox/guests/agent");
+        write_guest_input(&own);
+        write_guest_input(&base.join("config/sodabox/shared"));
+        assert_eq!(resolve_guest_dir_with(&base.join("defs"), "agent"), own);
+        let _ = remove_dir_quiet(&base);
+    }
+
+    #[test]
+    fn shared_is_the_fallback_when_the_vm_has_no_layer() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        let base = guest_fixture("shared");
+        let _env = ConfigHomeGuard::set(&base.join("config"));
+        let shared = base.join("config/sodabox/shared");
+        write_guest_input(&shared);
+        assert_eq!(resolve_guest_dir_with(&base.join("defs"), "agent"), shared);
+        let _ = remove_dir_quiet(&base);
+    }
+
+    #[test]
+    fn resolution_keys_on_the_rendered_guest_input() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        let base = guest_fixture("no-guest");
+        let _env = ConfigHomeGuard::set(&base.join("config"));
+        // A definition dir without its rendered `guest/` is a broken render
+        // the module never produces (the chunk-8 render test asserts all
+        // three files land together); resolution keys on the rendered input
+        // — like the per-VM case keys on `configuration.nix` — so this falls
+        // back to the user layers rather than returning a dir with nothing
+        // to build.
+        let defs = base.join("defs");
+        std::fs::create_dir_all(defs.join("vms/agent")).unwrap();
+        std::fs::write(defs.join("vms/agent/definition.toml"), "# broken render\n").unwrap();
+        let own = base.join("config/sodabox/guests/agent");
+        write_guest_input(&own);
+        assert_eq!(resolve_guest_dir_with(&defs, "agent"), own);
+        let _ = remove_dir_quiet(&base);
+    }
+
+    #[test]
+    fn resolve_guest_dir_reads_the_definitions_root_env() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        let base = guest_fixture("env");
+        let _env = ConfigHomeGuard::set(&base.join("config"));
+        std::env::set_var(SYSTEM_DIR_ENV, base.join("defs"));
+        // No user layer exists at all — the only guest input is the
+        // definition's, so the path the public wrapper returns proves the
+        // env knob (chunk 1) flows through to guest resolution.
+        let defined = base.join("defs/vms/agent/guest");
+        write_guest_input(&defined);
+        assert_eq!(resolve_guest_dir("agent"), defined);
+        std::env::remove_var(SYSTEM_DIR_ENV);
+        let _ = remove_dir_quiet(&base);
     }
 }

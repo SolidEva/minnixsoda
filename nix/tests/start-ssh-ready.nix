@@ -45,13 +45,19 @@ in
       cores = 2;
       diskSize = 4096;
     };
-    boot.kernelModules = [ "kvm-amd" "kvm-intel" ];
+    boot.kernelModules = [
+      "kvm-amd"
+      "kvm-intel"
+    ];
     users.users.alice = {
       isNormalUser = true;
       extraGroups = [ "kvm" ];
     };
     systemd.tmpfiles.rules = [ "d /run/sb 0700 alice users -" ];
-    environment.systemPackages = [ sb pkgs.openssh ];
+    environment.systemPackages = [
+      sb
+      pkgs.openssh
+    ];
   };
 
   testScript = ''
