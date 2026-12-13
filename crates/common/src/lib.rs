@@ -8,6 +8,7 @@
 
 pub mod allowlist;
 pub mod blocklist;
+pub mod definition;
 pub mod dotfiles;
 pub mod event;
 pub mod git;

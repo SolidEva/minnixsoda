@@ -215,12 +215,19 @@ pub fn system_root() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("/etc/sodabox"))
 }
 
+/// `<system_root>/vms/` — the parent of every declared VM's definition dir
+/// (ADR-0022). [`crate::definition::VmDefinition::list`] scans this; a
+/// missing dir just means nothing is declared.
+pub fn vm_definitions_root() -> PathBuf {
+    system_root().join("vms")
+}
+
 /// `<system_root>/vms/<vm>/` — the read-only definition dir of a VM declared
 /// in the host config (ADR-0022): `definition.toml` and the generated `guest/`
 /// input. A declared VM takes its shape and guest from here while its mutable
 /// state stays in the data dir; `rm` deletes the data dir only.
 pub fn vm_definition_dir(vm: &str) -> PathBuf {
-    system_root().join("vms").join(vm)
+    vm_definitions_root().join(vm)
 }
 
 #[cfg(test)]
@@ -300,8 +307,9 @@ mod tests {
     fn vm_definition_dir_lives_under_the_definitions_root() {
         let _guard = ENV_LOCK.lock().unwrap();
         std::env::remove_var(SYSTEM_DIR_ENV);
+        let vms = vm_definitions_root();
+        assert_eq!(vms, PathBuf::from("/etc/sodabox/vms"));
         let dir = vm_definition_dir("agent");
-        let vms = system_root().join("vms");
         assert!(dir.starts_with(&vms), "{dir:?} not under {vms:?}");
         assert_eq!(dir.file_name(), Some(std::ffi::OsStr::new("agent")));
     }
