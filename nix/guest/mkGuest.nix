@@ -55,10 +55,11 @@ in
     store
     ;
 
-  kernelPath = if pkgs.stdenv.hostPlatform.isAarch64 then
-    "${kernel}/Image"
+  kernelPath =
+    if pkgs.stdenv.hostPlatform.isAarch64 then
+      "${kernel}/Image"
     else if pkgs.stdenv.hostPlatform.isx86_64 then
-    "${kernel}/bzImage"
+      "${kernel}/bzImage"
     else
-    throw "Unsupported architecture";
+      throw "Unsupported architecture";
 }
