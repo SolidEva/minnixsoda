@@ -145,6 +145,14 @@
               sodabox = self.packages.x86_64-linux.sodabox;
             }
           );
+          # `soda start --net` must not return until the guest is reachable over
+          # SSH, not merely until the control socket is up.
+          start-ssh-ready = pkgs.testers.runNixOSTest (
+            import ./nix/tests/start-ssh-ready.nix {
+              inherit nixpkgs;
+              sodabox = self.packages.x86_64-linux.sodabox;
+            }
+          );
         }
       );
 
