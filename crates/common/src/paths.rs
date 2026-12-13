@@ -200,6 +200,29 @@ pub fn resolve_guest_dir(vm: &str) -> PathBuf {
     }
 }
 
+/// Environment override for the definitions root (ADR-0022), like the other
+/// `SODABOX_*` knobs. This is also how the NixOS test points the CLI at a
+/// fixture instead of the host's `/etc`.
+const SYSTEM_DIR_ENV: &str = "SODABOX_SYSTEM_DIR";
+
+/// `/etc/sodabox` — the **definitions root** (ADR-0022): what the NixOS host
+/// module renders, symlinked from the host store by `environment.etc`, so a
+/// switch is atomic and everything under it is read-only. Host config, not
+/// state: sodabox never writes here.
+pub fn system_root() -> PathBuf {
+    std::env::var_os(SYSTEM_DIR_ENV)
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/etc/sodabox"))
+}
+
+/// `<system_root>/vms/<vm>/` — the read-only definition dir of a VM declared
+/// in the host config (ADR-0022): `definition.toml` and the generated `guest/`
+/// input. A declared VM takes its shape and guest from here while its mutable
+/// state stays in the data dir; `rm` deletes the data dir only.
+pub fn vm_definition_dir(vm: &str) -> PathBuf {
+    system_root().join("vms").join(vm)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -260,5 +283,38 @@ mod tests {
     fn wipe_survives_a_missing_runtime_root() {
         let vm = test_vm("missing");
         assert!(remove_dir_quiet(&runtime_dir(&vm)).is_ok());
+    }
+
+    /// Tests that touch `SODABOX_SYSTEM_DIR` take this lock: they mutate
+    /// process-global state, and the tests in this binary run in parallel.
+    static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[test]
+    fn system_root_defaults_to_etc_sodabox() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        std::env::remove_var(SYSTEM_DIR_ENV);
+        assert_eq!(system_root(), PathBuf::from("/etc/sodabox"));
+    }
+
+    #[test]
+    fn vm_definition_dir_lives_under_the_definitions_root() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        std::env::remove_var(SYSTEM_DIR_ENV);
+        let dir = vm_definition_dir("agent");
+        let vms = system_root().join("vms");
+        assert!(dir.starts_with(&vms), "{dir:?} not under {vms:?}");
+        assert_eq!(dir.file_name(), Some(std::ffi::OsStr::new("agent")));
+    }
+
+    #[test]
+    fn system_dir_env_overrides_the_definitions_root() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        std::env::set_var(SYSTEM_DIR_ENV, "/tmp/definitions-fixture");
+        assert_eq!(system_root(), PathBuf::from("/tmp/definitions-fixture"));
+        assert_eq!(
+            vm_definition_dir("agent"),
+            PathBuf::from("/tmp/definitions-fixture/vms/agent")
+        );
+        std::env::remove_var(SYSTEM_DIR_ENV);
     }
 }
