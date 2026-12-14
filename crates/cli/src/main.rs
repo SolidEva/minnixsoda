@@ -474,10 +474,28 @@ fn create(
     profiles: &[String],
     dotfiles: &[String],
 ) -> anyhow::Result<()> {
+    use sodabox_common::definition::VmDefinition;
     use sodabox_common::paths;
     use sodabox_common::policy::PolicyFile;
     use sodabox_common::vm::VmMeta;
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    match VmDefinition::declared(name) {
+        Ok(None) => {}
+        Ok(Some(_)) => anyhow::bail!(
+            "'{name}' is declared in the host config ({}) — a declared VM is not created; \
+             its state is created on the first `soda start {name}`. \
+             Remove it from the host configuration to create '{name}' as a user VM instead",
+            VmDefinition::path(name).display()
+        ),
+        // A broken render owns the name just the same; surface what is
+        // wrong with it so the host-config problem is not lost either.
+        Err(e) => anyhow::bail!(
+            "'{name}' is declared in the host config but its definition does not load: {e}. \
+             Fix the host config; remove the definition ({}) to create '{name}' as a user VM instead",
+            VmDefinition::path(name).display()
+        ),
+    }
 
     let cpus = cpus.unwrap_or(2);
     let mem = mem.unwrap_or("2048M");
@@ -1511,15 +1529,49 @@ fn ls() -> anyhow::Result<()> {
     Ok(())
 }
 
+fn definition_note(name: &str, broken: Option<&std::io::Error>) -> String {
+    let mut msg = format!(
+        "the definition at {} remains — '{name}' will be re-created on the next \
+         `soda start {name}`; remove it from the host configuration to remove it for good",
+        sodabox_common::definition::VmDefinition::path(name).display()
+    );
+    if let Some(e) = broken {
+        msg.push_str(&format!(" (that definition does not load: {e})"));
+    }
+    msg
+}
+
 /// `soda rm` — remove a stopped VM. Deletes the whole data dir, or with
 /// `--keep-disk` keeps the disks holding the VM's kept state: `data.img` and
 /// `home.img` for `persist = "full"`, `home.img` for `home`, nothing for `none`
 /// (ADR-0014). Also deletes the VM's config dir. Asks for confirmation unless
 /// `yes`. Refuses while the VM is running (ADR-0008).
+///
+/// A declared VM's definition is not its state (ADR-0022): `rm` deletes the
+/// data dir only and the VM re-materializes on the next `start` — removing
+/// it for good means removing it from the host configuration.
 fn rm(name: &str, keep_disk: bool, yes: bool) -> anyhow::Result<()> {
+    use sodabox_common::definition::VmDefinition;
     use sodabox_common::{paths, storage, vm::VmMeta};
 
+    // The three ways a name can relate to the host config (ADR-0022): not
+    // declared (`None` — a plain user VM), declared, or declared but broken
+    // (`Err` — still host-owned, and the data dir must stay removable even
+    // with a broken render, so the error rides along in the note instead
+    // of failing `rm`).
+    let (declared, note) = match VmDefinition::declared(name) {
+        Ok(None) => (false, String::new()),
+        Ok(Some(_)) => (true, definition_note(name, None)),
+        Err(e) => (true, definition_note(name, Some(&e))),
+    };
+
     if !VmMeta::path(name).is_file() {
+        if declared {
+            anyhow::bail!(
+                "'{name}' is declared in the host config and has not been started — \
+                 there is no VM state to remove. {note}"
+            );
+        }
         anyhow::bail!("no such VM '{name}'");
     }
     // An unreadable meta.toml must not make a VM unremovable; without a mode,
@@ -1585,6 +1637,10 @@ fn rm(name: &str, keep_disk: bool, yes: bool) -> anyhow::Result<()> {
     let runtime = paths::runtime_dir(name);
     if runtime.exists() {
         let _ = std::fs::remove_dir_all(&runtime);
+    }
+
+    if declared {
+        println!("{note}");
     }
     Ok(())
 }

@@ -124,6 +124,28 @@ impl VmDefinition {
         Ok(def)
     }
 
+    /// The definition of `vm` if the name is declared in the host config
+    /// (ADR-0022), `Ok(None)` if it is not — the guard behind the CLI's
+    /// lifecycle edges: `create` refuses a declared name, `rm` says what
+    /// remains. A definition that exists but does not load comes back as
+    /// `Err` rather than `Ok(None)`: the name is host-owned either way, so a
+    /// broken render must not silently become a creatable name.
+    pub fn declared(vm: &str) -> io::Result<Option<VmDefinition>> {
+        Self::declared_in(&paths::vm_definitions_root(), vm)
+    }
+
+    /// [`VmDefinition::declared`] against an explicit `vms/` root (hermetic;
+    /// used by tests).
+    pub fn declared_in(vms: &Path, vm: &str) -> io::Result<Option<VmDefinition>> {
+        match Self::load_in(vms, vm) {
+            Ok(def) => Ok(Some(def)),
+            // A missing definition is the common case on every non-NixOS
+            // host: the name is simply not declared.
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
     /// Enumerate the declared VMs, sorted by name (ADR-0022: `soda ls`
     /// merges these with the data root). A directory is a declared VM iff
     /// its `definition.toml` loads; anything else is skipped, mirroring
@@ -323,5 +345,28 @@ mod tests {
         assert!(VmDefinition::list_in(&scratch_root("empty").join("nope"))
             .unwrap()
             .is_empty());
+    }
+
+    #[test]
+    fn declared_distinguishes_missing_from_declared_and_broken() {
+        let root = scratch_root("declared");
+        // Not declared — the common case: `create` proceeds, `rm` removes.
+        assert_eq!(VmDefinition::declared_in(&root, "agent").unwrap(), None);
+        write_definition(&root, "agent", &sample("agent"));
+        // Declared — `create` refuses the name, `rm` says what remains.
+        let def = VmDefinition::declared_in(&root, "agent").unwrap().unwrap();
+        assert_eq!((def.name.as_str(), def.user.as_str()), ("agent", "eva"));
+        // A definition that exists but does not load is `Err`, not `None`:
+        // the name is host-owned all the same, so a broken render can never
+        // silently become a creatable name.
+        write_definition(
+            &root,
+            "broken",
+            &sample("broken").replace("disk = \"8G\"", "disk = \"8X\""),
+        );
+        let err = VmDefinition::declared_in(&root, "broken").unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+        assert!(err.to_string().contains("definition.toml"), "{err}");
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
