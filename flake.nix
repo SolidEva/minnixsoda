@@ -129,6 +129,12 @@
         system: pkgs:
         {
           pre-commit = preCommit system pkgs;
+          # Eval-only: mkGuest must build a declared VM's guest from its
+          # `nixpkgs` pin (ADR-0022) — no KVM, no guest build; see the header
+          # of nix/tests/mkguest-pin.nix for what is forced and why.
+          mkguest-pin = import ./nix/tests/mkguest-pin.nix {
+            inherit nixpkgs pkgs;
+          };
         }
         // nixpkgs.lib.optionalAttrs (system == "x86_64-linux") {
           persist-modes = pkgs.testers.runNixOSTest (
