@@ -258,6 +258,103 @@ impl VmMeta {
     }
 }
 
+/// Provenance of a listed VM (ADR-0022): where its shape comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Provenance {
+    /// Declared in the host config (`sodabox.vms.<name>`): the definition is
+    /// authoritative for resources and the guest input.
+    Declared,
+    /// Created imperatively with `soda create`; its `meta.toml` is the whole
+    /// truth.
+    User,
+}
+
+/// One row of the merged VM listing ([`list_all`], ADR-0022): a VM the
+/// current user can address, whether it is declared in the host config or
+/// was created imperatively.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListedVm {
+    pub name: String,
+    pub provenance: Provenance,
+    /// Whether the VM has a data dir. For a declared VM that is exactly "has
+    /// been started at least once" — state materializes on the first `start`
+    /// — while a user VM gets one from `create`.
+    pub has_state: bool,
+    /// The shape: from the definition for a declared VM (the host config is
+    /// authoritative, so a definition change shows here before the next
+    /// start) or from `meta.toml` for a user VM.
+    pub cpus: u32,
+    pub mem: String,
+    pub disk: String,
+    pub persist: Persist,
+}
+
+impl ListedVm {
+    pub fn source_label(&self) -> &'static str {
+        match self.provenance {
+            Provenance::User => "user",
+            Provenance::Declared if self.has_state => "declared",
+            Provenance::Declared => "declared-never-started",
+        }
+    }
+}
+
+/// The merged VM listing behind `soda ls` and completions (ADR-0022: `soda ls`
+/// "merges the definitions root with the data root"): every VM the current
+/// user can address.
+pub fn list_all() -> io::Result<Vec<ListedVm>> {
+    list_all_in(
+        &paths::vm_definitions_root(),
+        &paths::data_root(),
+        std::env::var("USER").ok().as_deref(),
+    )
+}
+
+/// [`list_all`] against explicit roots and an explicit current user
+/// (hermetic; used by tests and the NixOS test fixture).
+pub fn list_all_in(vms: &Path, data: &Path, user: Option<&str>) -> io::Result<Vec<ListedVm>> {
+    let declared: Vec<_> = crate::definition::VmDefinition::list_in(vms)?
+        .into_iter()
+        .filter(|d| user == Some(d.user.as_str()))
+        .collect();
+    let metas = VmMeta::list_in(data)?;
+
+    let mut out = Vec::new();
+    for d in &declared {
+        // A same-named data dir means the declared VM has been started at
+        // least once (first start materializes it); the definition stays
+        // authoritative for the shape either way.
+        out.push(ListedVm {
+            name: d.name.clone(),
+            provenance: Provenance::Declared,
+            has_state: metas.iter().any(|m| m.name == d.name),
+            cpus: d.cpus,
+            mem: d.mem.clone(),
+            disk: d.disk.clone(),
+            persist: d.persist,
+        });
+    }
+    for m in &metas {
+        // Only *this user's* declarations merge. A meta named like another
+        // user's declared VM is this user's own VM (created before the name
+        // was declared, say) and stays one.
+        if declared.iter().any(|d| d.name == m.name) {
+            continue;
+        }
+        out.push(ListedVm {
+            name: m.name.clone(),
+            provenance: Provenance::User,
+            has_state: true,
+            cpus: m.cpus,
+            mem: m.mem.clone(),
+            disk: m.disk.clone(),
+            persist: m.persist,
+        });
+    }
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(out)
+}
+
 /// A disk of human `size` at `path`: replaced by a blank one if `scratch`,
 /// otherwise kept (created blank only if missing).
 fn prepare_disk(path: &Path, size: &str, scratch: bool) -> io::Result<()> {
@@ -513,5 +610,135 @@ mod tests {
         assert_eq!(names, ["alpha", "beta"]);
 
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// A scratch pair of roots for the `list_all` merge tests: `<base>/vms/`
+    /// for definitions, `<base>/data/` for state.
+    fn merge_roots(tag: &str) -> (PathBuf, PathBuf) {
+        let base = std::env::temp_dir().join(format!("sodabox-merge-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (vms, data) = (base.join("vms"), base.join("data"));
+        std::fs::create_dir_all(&vms).unwrap();
+        std::fs::create_dir_all(&data).unwrap();
+        (vms, data)
+    }
+
+    /// Render `<vms>/<name>/definition.toml` as the module would (ADR-0022):
+    /// 12 cpus / 4G mem / 8G disk / persist home, owned by `user`.
+    fn write_definition(vms: &Path, name: &str, user: &str) {
+        let dir = vms.join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("definition.toml"),
+            format!(
+                "name = \"{name}\"\nuser = \"{user}\"\ncpus = 12\nmem = \"4G\"\n\
+                 disk = \"8G\"\npersist = \"home\"\n"
+            ),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn merge_shows_a_started_declaration_once_with_definition_shape() {
+        let (vms, data) = merge_roots("once");
+        write_definition(&vms, "agent", "eva");
+        // Started at least once — but with a shape that predates the
+        // definition (1 cpu / 512M): the host config is authoritative, so
+        // the row must carry the definition's resources (ADR-0022).
+        write_vm(&data, "agent");
+        write_vm(&data, "side");
+
+        let rows = list_all_in(&vms, &data, Some("eva")).unwrap();
+        let labels: Vec<_> = rows.iter().map(|r| r.source_label()).collect();
+        assert_eq!(labels, ["declared", "user"]);
+
+        let agent = &rows[0];
+        assert_eq!(agent.name, "agent");
+        assert_eq!(agent.provenance, Provenance::Declared);
+        assert!(agent.has_state);
+        assert_eq!(
+            (agent.cpus, agent.mem.as_str(), agent.disk.as_str()),
+            (12, "4G", "8G")
+        );
+        assert_eq!(agent.persist, Persist::Home);
+
+        let side = &rows[1];
+        assert_eq!(side.provenance, Provenance::User);
+        assert_eq!(side.cpus, 1); // from meta.toml, not a definition
+
+        let _ = std::fs::remove_dir_all(vms.parent().unwrap());
+    }
+
+    #[test]
+    fn a_never_started_declaration_lists_as_declared_only() {
+        let (vms, data) = merge_roots("never");
+        write_definition(&vms, "agent", "eva");
+
+        let rows = list_all_in(&vms, &data, Some("eva")).unwrap();
+        let [agent] = rows.as_slice() else {
+            panic!("expected one row, got {rows:?}");
+        };
+        assert_eq!(agent.source_label(), "declared-never-started");
+        assert!(!agent.has_state);
+        // The definition still carries the shape, so the row is complete.
+        assert_eq!(agent.cpus, 12);
+        assert_eq!(agent.mem, "4G");
+
+        let _ = std::fs::remove_dir_all(vms.parent().unwrap());
+    }
+
+    #[test]
+    fn other_users_declarations_are_not_listed() {
+        let (vms, data) = merge_roots("foreign");
+        write_definition(&vms, "agent", "eva");
+        write_definition(&vms, "buddy", "bob");
+        write_vm(&data, "mine");
+
+        let names = |user: Option<&str>| {
+            list_all_in(&vms, &data, user)
+                .unwrap()
+                .into_iter()
+                .map(|r| r.name)
+                .collect::<Vec<_>>()
+        };
+        // Only this user's declaration merges; her own VM still shows.
+        assert_eq!(names(Some("eva")), ["agent", "mine"]);
+        assert_eq!(names(Some("bob")), ["buddy", "mine"]);
+        // Without a user to attribute declarations to, none are listed —
+        // the conservative side of the filter.
+        assert_eq!(names(None), ["mine"]);
+
+        let _ = std::fs::remove_dir_all(vms.parent().unwrap());
+    }
+
+    #[test]
+    fn a_meta_named_like_a_foreign_declaration_stays_a_user_vm() {
+        let (vms, data) = merge_roots("shadowed");
+        // `agent` is declared for bob, but eva has a VM of that name: it is
+        // eva's own VM, not a merge target for bob's definition.
+        write_definition(&vms, "agent", "bob");
+        write_vm(&data, "agent");
+
+        let rows = list_all_in(&vms, &data, Some("eva")).unwrap();
+        let [agent] = rows.as_slice() else {
+            panic!("expected one row, got {rows:?}");
+        };
+        assert_eq!(agent.provenance, Provenance::User);
+        assert_eq!(agent.source_label(), "user");
+        assert_eq!(agent.cpus, 1); // meta.toml's shape, no definition applied
+
+        let _ = std::fs::remove_dir_all(vms.parent().unwrap());
+    }
+
+    #[test]
+    fn list_all_on_missing_roots_is_empty() {
+        let base =
+            std::env::temp_dir().join(format!("sodabox-merge-missing-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        assert!(
+            list_all_in(&base.join("vms"), &base.join("data"), Some("eva"))
+                .unwrap()
+                .is_empty()
+        );
     }
 }

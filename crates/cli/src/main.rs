@@ -1470,12 +1470,13 @@ fn stop(name: &str) -> anyhow::Result<()> {
     })
 }
 
-/// `soda ls` — enumerate VMs from the data root and probe each control socket
-/// for liveness (ADR-0007/0009).
+/// `soda ls` — enumerate VMs from the definitions root and the data root
+/// (ADR-0022: declared and user VMs merged, labeled by provenance) and probe
+/// each control socket for liveness (ADR-0007/0009).
 fn ls() -> anyhow::Result<()> {
-    use sodabox_common::vm::VmMeta;
+    use sodabox_common::vm;
 
-    let vms = VmMeta::list()?;
+    let vms = vm::list_all()?;
     if vms.is_empty() {
         println!("no VMs — create one with `soda create <name>`");
         return Ok(());
@@ -1483,18 +1484,28 @@ fn ls() -> anyhow::Result<()> {
 
     let rt = rt()?;
     println!(
-        "{:<16} {:>4} {:>8} {:>8}  {:<7}  STATE",
-        "NAME", "CPUS", "MEM", "DISK", "PERSIST"
+        "{:<16} {:>4} {:>8} {:>8}  {:<7}  {:<13}  STATE",
+        "NAME", "CPUS", "MEM", "DISK", "PERSIST", "SOURCE"
     );
     for m in vms {
-        let state = if rt.block_on(is_running(&m.name)) {
+        // A declared VM without a data dir has never been started: there is
+        // no supervisor to probe, and "stopped" would claim otherwise.
+        let state = if !m.has_state {
+            "never started"
+        } else if rt.block_on(is_running(&m.name)) {
             "running"
         } else {
             "stopped"
         };
         println!(
-            "{:<16} {:>4} {:>8} {:>8}  {:<7}  {}",
-            m.name, m.cpus, m.mem, m.disk, m.persist, state
+            "{:<16} {:>4} {:>8} {:>8}  {:<7}  {:<13}  {}",
+            m.name,
+            m.cpus,
+            m.mem,
+            m.disk,
+            m.persist,
+            m.source_label(),
+            state
         );
     }
     Ok(())

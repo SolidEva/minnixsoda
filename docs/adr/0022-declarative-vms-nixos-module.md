@@ -154,7 +154,7 @@ $XDG_DATA_HOME/sodabox/<vm>/           (unchanged: user-owned, mutable)
   the NixOS test points the CLI at a fixture.
 - `soda ls` merges the definitions root with the data root and labels VMs
   `declared`/`user`; a declared VM that has never been started shows as
-  declared-only. A user sees the declared VMs whose `user` matches — VMs of
+  declared-never-started. A user sees the declared VMs whose `user` matches — VMs of
   other users are not theirs to run (their data dirs are not accessible
   anyway).
 - `create` refuses a name that is host-declared, pointing at the definition.

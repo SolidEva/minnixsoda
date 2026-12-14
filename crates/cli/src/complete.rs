@@ -13,18 +13,20 @@ use std::time::{Duration, Instant};
 
 use clap_complete::engine::{CompletionCandidate, PathCompleter, ValueCompleter};
 use sodabox_common::ssh::{hardened_ssh_opts, ssh_bin, tool_key_path, SshEndpoint};
-use sodabox_common::{paths, profile, vm::VmMeta};
+use sodabox_common::{paths, profile, vm, vm::VmMeta};
 
 mod shells;
 pub use shells::{Bash, FlagsOnDash, Zsh};
 
-/// Existing VMs. No description: zsh groups candidates that share one, which
-/// shuffles the list.
+/// VMs the current user can address: user VMs plus declared ones (ADR-0022),
+/// so `soda start <tab>` offers a never-started declared name too. No
+/// description: zsh groups candidates that share one, which shuffles the
+/// list.
 pub fn vms() -> Vec<CompletionCandidate> {
-    VmMeta::list()
+    vm::list_all()
         .unwrap_or_default()
         .into_iter()
-        .map(|m| CompletionCandidate::new(&m.name))
+        .map(|v| CompletionCandidate::new(&v.name))
         .collect()
 }
 
@@ -85,11 +87,11 @@ pub fn cp_operand(current: &OsStr) -> Vec<CompletionCandidate> {
     let mut out = Vec::new();
     if !cur.contains('/') {
         out.extend(
-            VmMeta::list()
+            vm::list_all()
                 .unwrap_or_default()
                 .into_iter()
-                .filter(|m| m.name.starts_with(cur))
-                .map(|m| CompletionCandidate::new(format!("{}:", m.name))),
+                .filter(|v| v.name.starts_with(cur))
+                .map(|v| CompletionCandidate::new(format!("{}:", v.name))),
         );
     }
     out.extend(PathCompleter::any().complete(current));
