@@ -722,11 +722,16 @@ fn start(name: &str, foreground: bool, net: bool) -> anyhow::Result<()> {
         );
     }
 
-    let meta = VmMeta::load(name).map_err(|e| match e.kind() {
-        std::io::ErrorKind::NotFound => {
-            anyhow::anyhow!("no such VM '{name}' — run `soda create {name}` first")
-        }
-        _ => anyhow::anyhow!("reading meta.toml for '{name}': {e}"),
+    // A declared VM starts straight from its definition (ADR-0022): the
+    // first start materializes the data-dir record — port assignment,
+    // meta.toml — the way `create` would have, and every start takes the
+    // shape from the definition, so host-config changes apply here.
+    let meta = VmMeta::for_start(name).map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => anyhow::anyhow!(
+            "no such VM '{name}' — run `soda create {name}` first; \
+             a VM declared in the host config starts directly"
+        ),
+        _ => anyhow::anyhow!("preparing '{name}' for start: {e}"),
     })?;
 
     let guest_dir = paths::resolve_guest_dir(name);

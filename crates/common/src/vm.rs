@@ -8,6 +8,7 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
+use crate::definition::VmDefinition;
 use crate::{paths, ssh, storage};
 
 /// Default size of a VM's home disk (`home.img`). Sparse, so it costs only what
@@ -91,7 +92,7 @@ pub struct LaunchDisks {
 }
 
 /// Contents of `<data-dir>/<vm>/meta.toml`.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VmMeta {
     pub name: String,
     pub cpus: u32,
@@ -180,6 +181,13 @@ impl VmMeta {
         toml::from_str(&text).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
     }
 
+    /// [`VmMeta::load`] against an explicit data root (hermetic; used by
+    /// [`VmMeta::ensure_for_definition_in`] and tests).
+    pub fn load_in(root: &Path, vm: &str) -> io::Result<VmMeta> {
+        let text = std::fs::read_to_string(root.join(vm).join("meta.toml"))?;
+        toml::from_str(&text).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+    }
+
     /// Enumerate all VMs under the data root (`soda ls`), sorted by name. A
     /// directory is a VM iff it holds a readable `meta.toml`; anything else is
     /// skipped. A missing data root just means no VMs yet.
@@ -249,12 +257,103 @@ impl VmMeta {
 
     /// Serialize to the VM's `meta.toml` (creating the data dir if needed).
     pub fn save(&self) -> io::Result<()> {
-        let path = Self::path(&self.name);
+        self.save_in(&paths::data_root())
+    }
+
+    /// [`VmMeta::save`] into `<root>/<vm>/meta.toml` (hermetic; used by
+    /// [`VmMeta::ensure_for_definition_in`] and tests).
+    pub fn save_in(&self, root: &Path) -> io::Result<()> {
+        let path = root.join(&self.name).join("meta.toml");
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
         let body = toml::to_string(self).map_err(io::Error::other)?;
         std::fs::write(path, format!("# sodabox VM metadata\n{body}"))
+    }
+
+    /// The metadata `soda start` boots `vm` with (ADR-0022): a VM declared
+    /// in the host config starts straight from its definition — no `create`
+    /// step — so [`VmMeta::ensure_for_definition`] materializes its record
+    /// on the first start and refreshes the shape on every start; a user
+    /// VM's record is loaded from its data dir as before. A `NotFound` here
+    /// means the VM is neither declared nor created.
+    pub fn for_start(vm: &str) -> io::Result<VmMeta> {
+        match VmDefinition::declared(vm)? {
+            Some(def) => Self::ensure_for_definition(&def),
+            None => Self::load(vm),
+        }
+    }
+
+    /// The metadata to boot a declared VM with (ADR-0022): the definition is
+    /// authoritative for the shape (cpus/mem/disk/homeDisk/persist — a
+    /// host-config change applies at the next start), `meta.toml` is the
+    /// record for what only the data dir can know: the SSH port assignment
+    /// (ADR-0011 — state, so it is stable across restarts and unique across
+    /// VMs) and the creation time.
+    ///
+    /// - **First start** (`meta.toml` absent): materialize the record
+    ///   `create` would have written, allocating the port with the same
+    ///   allocator. No dotfiles — collections are not part of a definition.
+    /// - **Re-start**: refresh the shape fields from the definition, keeping
+    ///   port, `created` and `dotfiles`; the file is rewritten only when the
+    ///   shape actually changed.
+    ///
+    /// Everything else in the data dir — disks, `policy.toml`, ledger,
+    /// events — is not the definition's to touch, which is what makes
+    /// adopting an existing user VM of the same name free (ADR-0022): it
+    /// keeps its state whole and simply comes up with the declared shape.
+    pub fn ensure_for_definition(def: &VmDefinition) -> io::Result<VmMeta> {
+        Self::ensure_for_definition_in(def, &paths::data_root())
+    }
+
+    /// [`VmMeta::ensure_for_definition`] against an explicit data root
+    /// (hermetic; used by tests).
+    pub fn ensure_for_definition_in(def: &VmDefinition, root: &Path) -> io::Result<VmMeta> {
+        match Self::load_in(root, &def.name) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                // The port stays in state per ADR-0011, so it is allocated
+                // exactly once, here — never derived per boot.
+                let taken = Self::ssh_ports_taken_in(root, &def.name)?;
+                let ssh_port = Self::allocate_ssh_port(&def.name, &taken)?;
+                let created = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
+                let meta = Self::from_definition(def, ssh_port, created);
+                meta.save_in(root)?;
+                Ok(meta)
+            }
+            Ok(mut meta) => {
+                // The definition owns the shape; the record owns the rest.
+                let before = meta.clone();
+                meta.cpus = def.cpus;
+                meta.mem = def.mem.clone();
+                meta.disk = def.disk.clone();
+                meta.home_disk = def.home_disk.clone();
+                meta.persist = def.persist;
+                if meta != before {
+                    meta.save_in(root)?;
+                }
+                Ok(meta)
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    /// The first-start record for `def`'s VM: the shape from the definition,
+    /// the port from the allocator (ADR-0011), no dotfiles.
+    fn from_definition(def: &VmDefinition, ssh_port: u16, created: u64) -> VmMeta {
+        VmMeta {
+            name: def.name.clone(),
+            cpus: def.cpus,
+            mem: def.mem.clone(),
+            disk: def.disk.clone(),
+            ssh_port,
+            persist: def.persist,
+            home_disk: def.home_disk.clone(),
+            dotfiles: Vec::new(),
+            created,
+        }
     }
 }
 
@@ -740,5 +839,104 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+    }
+
+    /// A declared VM's definition (ADR-0022), shaped like the ADR's example.
+    fn definition(name: &str) -> VmDefinition {
+        VmDefinition {
+            name: name.to_string(),
+            user: "eva".to_string(),
+            cpus: 12,
+            mem: "4G".to_string(),
+            disk: "8G".to_string(),
+            home_disk: Some("1G".to_string()),
+            persist: Persist::Home,
+        }
+    }
+
+    #[test]
+    fn first_start_materializes_the_record_from_the_definition() {
+        let root = scratch_dir("materialize");
+        // Another VM owns the lowest port, so the allocation must skip it —
+        // the same allocator `create` uses, with the same state to avoid.
+        write_vm_port(&root, "other", ssh::HOST_SSH_BASE_PORT);
+
+        let meta = VmMeta::ensure_for_definition_in(&definition("agent"), &root).unwrap();
+        assert_eq!(meta.name, "agent");
+        assert_eq!(meta.cpus, 12);
+        assert_eq!(meta.mem, "4G");
+        assert_eq!(meta.disk, "8G");
+        assert_eq!(meta.home_disk(), "1G");
+        assert_eq!(meta.persist, Persist::Home);
+        assert_eq!(meta.ssh_port, ssh::HOST_SSH_BASE_PORT + 1);
+        // Collections are not part of a definition.
+        assert!(meta.dotfiles.is_empty());
+        // The record is on disk, exactly as `create` would have written it.
+        assert_eq!(VmMeta::load_in(&root, "agent").unwrap(), meta);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn second_start_is_idempotent_and_keeps_the_assignment() {
+        let root = scratch_dir("idempotent");
+        let first = VmMeta::ensure_for_definition_in(&definition("agent"), &root).unwrap();
+        let file = root.join("agent").join("meta.toml");
+        let before = std::fs::read_to_string(&file).unwrap();
+
+        let second = VmMeta::ensure_for_definition_in(&definition("agent"), &root).unwrap();
+        // Same record, same file: nothing to update, so nothing is rewritten.
+        assert_eq!(second, first);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_definition_change_applies_at_the_next_start() {
+        let root = scratch_dir("reshape");
+        let first = VmMeta::ensure_for_definition_in(&definition("agent"), &root).unwrap();
+
+        // The host config changed (more cpus, less disk, no home disk kept,
+        // persist none): the next start boots the new shape, while the
+        // record keeps what only the data dir knows.
+        let mut def = definition("agent");
+        def.cpus = 2;
+        def.mem = "2G".to_string();
+        def.disk = "4G".to_string();
+        def.home_disk = None;
+        def.persist = Persist::None;
+        let meta = VmMeta::ensure_for_definition_in(&def, &root).unwrap();
+        assert_eq!(meta.cpus, 2);
+        assert_eq!(meta.mem, "2G");
+        assert_eq!(meta.disk, "4G");
+        assert_eq!(meta.home_disk, None);
+        assert_eq!(meta.persist, Persist::None);
+        assert_eq!(meta.ssh_port, first.ssh_port);
+        assert_eq!(meta.created, first.created);
+        // And the on-disk record no longer lies about the shape.
+        assert_eq!(VmMeta::load_in(&root, "agent").unwrap(), meta);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn an_adopted_user_vm_keeps_port_created_and_dotfiles() {
+        let root = scratch_dir("adopt");
+        // A user VM of the same name, with its own assignment, creation time,
+        // dotfile record and policy file — state the definition must not touch.
+        let mut mine = meta("agent", 3600);
+        mine.created = 1_234_567_890;
+        mine.dotfiles = vec!["claudecode".to_string()];
+        mine.save_in(&root).unwrap();
+        std::fs::write(root.join("agent").join("policy.toml"), "# overlay\n").unwrap();
+
+        let meta = VmMeta::ensure_for_definition_in(&definition("agent"), &root).unwrap();
+        // The shape is the declared one now…
+        assert_eq!(meta.cpus, 12);
+        assert_eq!(meta.mem, "4G");
+        // …while everything the data dir owns survives (ADR-0022 adoption).
+        assert_eq!(meta.ssh_port, 3600);
+        assert_eq!(meta.created, 1_234_567_890);
+        assert_eq!(meta.dotfiles, ["claudecode".to_string()]);
+        assert!(root.join("agent").join("policy.toml").is_file());
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

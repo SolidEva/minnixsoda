@@ -142,11 +142,16 @@ impl LaunchPlan {
     /// Load metadata, build the guest, and wire the plan for `name`. Blocking
     /// (runs `nix-build`); call before the fork, single-threaded.
     pub fn build(name: &str) -> anyhow::Result<LaunchPlan> {
-        let meta = VmMeta::load(name).map_err(|e| match e.kind() {
-            io::ErrorKind::NotFound => {
-                anyhow::anyhow!("no such VM '{name}' — run `soda create {name}` first")
-            }
-            _ => anyhow::anyhow!("reading meta.toml for '{name}': {e}"),
+        // A declared VM starts straight from its definition (ADR-0022): the
+        // first start materializes the data-dir record — port assignment,
+        // meta.toml — the way `create` would have, and every start takes the
+        // shape from the definition, so host-config changes apply here.
+        let meta = VmMeta::for_start(name).map_err(|e| match e.kind() {
+            io::ErrorKind::NotFound => anyhow::anyhow!(
+                "no such VM '{name}' — run `soda create {name}` first; \
+                 a VM declared in the host config starts directly"
+            ),
+            _ => anyhow::anyhow!("preparing '{name}' for start: {e}"),
         })?;
         let mem_mib =
             storage::parse_mem_mib(&meta.mem).map_err(|e| anyhow::anyhow!("meta mem: {e}"))?;
