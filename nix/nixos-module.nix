@@ -63,9 +63,9 @@ let
       unitUpper = lib.strings.trim (lib.toUpper unitRaw);
       unit =
         if lib.hasSuffix "IB" unitUpper then
-          lib.dropSuffix "IB" unitUpper
+          lib.removeSuffix "IB" unitUpper
         else if lib.hasSuffix "B" unitUpper then
-          lib.dropSuffix "B" unitUpper
+          lib.removeSuffix "B" unitUpper
         else
           unitUpper;
       mult =

@@ -10,7 +10,9 @@
 #     crates/common/src/definition.rs pins the Rust side of the same bytes,
 #     so two independent renderers have to keep agreeing. One VM exercises
 #     the ADR-0022 example's full surface, one exercises the defaults
-#     (including the omitted homeDisk);
+#     (including the omitted homeDisk), and one exercises `B`/`iB`-suffixed
+#     sizes: `storage::parse_size` accepts them, so the module's validation
+#     must too (both unit-stripping branches), rendered as-is;
 #   - the generated configuration.nix carries the hostname (from the VM
 #     name), the packages as store paths and the extraConfig — and nothing
 #     for a VM that sets none of those;
@@ -104,6 +106,15 @@ in
         };
         # Everything but the required user is default.
         beta.user = "bob";
+        # `B`/`iB`-suffixed sizes, as `storage::parse_size` writes and reads
+        # them: the module's validation must strip the suffix exactly like
+        # the CLI does, and the definition carries the sizes as-is.
+        gamma = {
+          user = "carol";
+          mem = "2048MB";
+          disk = "8GiB";
+          homeDisk = "512MiB";
+        };
       };
     };
 
@@ -130,6 +141,11 @@ in
                 "/etc/sodabox/vms/beta/guest",
                 "/etc/sodabox/vms/beta/guest/configuration.nix",
                 "/etc/sodabox/vms/beta/guest/nixpkgs",
+                "/etc/sodabox/vms/gamma",
+                "/etc/sodabox/vms/gamma/definition.toml",
+                "/etc/sodabox/vms/gamma/guest",
+                "/etc/sodabox/vms/gamma/guest/configuration.nix",
+                "/etc/sodabox/vms/gamma/guest/nixpkgs",
             ]) + "\n"
             assert listing == expected, listing
 
@@ -159,6 +175,21 @@ in
             )
             assert machine.succeed(
                 "cat /etc/sodabox/vms/beta/definition.toml") == expected_beta
+            # B/iB-suffixed sizes pass the module's validation and render
+            # as-is — the very strings `storage::parse_size` accepts on the
+            # CLI side of the contract (crates/common/src/storage.rs pins
+            # `8GB`/`8GiB` == `8G`).
+            expected_gamma = (
+                'name = "gamma"\n'
+                'user = "carol"\n'
+                'cpus = 2\n'
+                'mem = "2048MB"\n'
+                'disk = "8GiB"\n'
+                'homeDisk = "512MiB"\n'
+                'persist = "full"\n'
+            )
+            assert machine.succeed(
+                "cat /etc/sodabox/vms/gamma/definition.toml") == expected_gamma
 
         with subtest("the guest configuration is generated from the definition"):
             conf = machine.succeed("cat /etc/sodabox/vms/agent/guest/configuration.nix")
@@ -185,12 +216,12 @@ in
         with subtest("everything is a symlink into the store"):
             # /etc/<path> → /etc/static/<path> → the store (NixOS's classic
             # indirection), so resolve the whole chain.
-            for vm in ["agent", "beta"]:
+            for vm in ["agent", "beta", "gamma"]:
                 for f in ["definition.toml", "guest/configuration.nix"]:
                     target = machine.succeed(
                         "readlink -f /etc/sodabox/vms/{}/{}".format(vm, f)).strip()
                     assert target.startswith("/nix/store/"), (vm, f, target)
-            for vm in ["agent", "beta"]:
+            for vm in ["agent", "beta", "gamma"]:
                 pin = machine.succeed(
                     "readlink -f /etc/sodabox/vms/{}/guest/nixpkgs".format(vm)).strip()
                 assert pin.startswith("/nix/store/"), (vm, pin)
