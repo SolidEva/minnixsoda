@@ -294,6 +294,25 @@ pub fn run(name: &str) -> anyhow::Result<()> {
 /// [`run`], optionally redirecting stdout/stderr to `log` once the runtime dir is
 /// prepared (see [`run`]).
 pub fn run_with_log(name: &str, log: Option<PathBuf>) -> anyhow::Result<()> {
+    // A declared VM starts straight from its definition (ADR-0022): the
+    // first start materializes the data dir — the record and the kept
+    // disks `create` would have made — *before* the data-disk lock below.
+    // The lock is deliberately a no-op while the data dir is absent (it
+    // must not conjure a VM out of a typo), so materializing only under
+    // the lock — as `LaunchPlan::build` does — would leave a declared
+    // VM's whole first run un-serialized and its first stop un-observable
+    // through the lock (the release that marks a stop complete would
+    // never happen, since no lock was ever taken). The foreground start
+    // path in the CLI already materializes before its lock; this is the
+    // same order. `create` writes the same files without the lock too.
+    // A user VM that was never created is left to the locked path below,
+    // which reports it with the usual message.
+    match VmMeta::for_start(name) {
+        Ok(_) => {}
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(anyhow::anyhow!("preparing '{name}' for start: {e}")),
+    }
+
     // Take the data-disk lock before any expensive work (nix-build, fork), so a
     // second supervisor for the same VM fails fast rather than racing to attach
     // the same data.img (ADR-0008). The host-netns parent holds it

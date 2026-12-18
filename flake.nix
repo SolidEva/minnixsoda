@@ -159,6 +159,15 @@
               sodabox = self.packages.x86_64-linux.sodabox;
             }
           );
+          # The ADR-0022 e2e (chunk 9): a VM declared through the module,
+          # driven by the unchanged rootless CLI — materialize, boot, a
+          # host-config switch, rm. Nested KVM, x86_64 only.
+          declarative-vms = pkgs.testers.runNixOSTest (
+            import ./nix/tests/declarative-vms.nix {
+              inherit nixpkgs;
+              sodabox = self.packages.x86_64-linux.sodabox;
+            }
+          );
           # The inference gateway against a real Ollama server, with the model
           # fetched once into the store (nix/tests/ollama-model.nix).
           inference-gateway = pkgs.testers.runNixOSTest (

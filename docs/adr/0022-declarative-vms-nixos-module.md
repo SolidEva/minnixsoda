@@ -1,6 +1,13 @@
 # ADR-0022: Declarative VMs on NixOS — a host module
 
 - **Status:** Proposed
+- **Implemented (2026-12-18):** first cut — definitions, no policy
+  overlay: the host module (`sodabox.vms.<name>`, resources + guest inputs
+  only), the read-only definitions root under `/etc/sodabox`, and the
+  unchanged rootless CLI seeing and booting declared VMs (`ls` labels,
+  `create` refusal, first-`start` materialization, `rm` data-dir-only),
+  with the render and nested-KVM e2e checks. Base ∪ overlay policy,
+  providers, `autoStart` and the rest of this ADR are later commits.
 - **Date:** 2026-12-12
 - **Deciders:** Project team
 - **Supersedes / Superseded by:** — (amends [ADR-0010](0010-packaging-and-rootless.md) and

@@ -293,10 +293,16 @@ impl VmMeta {
     ///
     /// - **First start** (`meta.toml` absent): materialize the record
     ///   `create` would have written, allocating the port with the same
-    ///   allocator. No dotfiles — collections are not part of a definition.
+    ///   allocator, and provision the kept disks the same way (`create`'s
+    ///   step 3, ADR-0014) — `prepare_disks` cannot stand in for that: it
+    ///   *keeps* a `full` VM's `data.img`, and its missing-disk case is the
+    ///   deliberate diskless boot of a user VM whose disk was deleted,
+    ///   which must not become the shape of a declared VM's first boot.
+    ///   No dotfiles — collections are not part of a definition.
     /// - **Re-start**: refresh the shape fields from the definition, keeping
     ///   port, `created` and `dotfiles`; the file is rewritten only when the
-    ///   shape actually changed.
+    ///   shape actually changed. Disks are not touched — an adopted VM (or a
+    ///   declared VM after a disk was deleted) keeps today's semantics.
     ///
     /// Everything else in the data dir — disks, `policy.toml`, ledger,
     /// events — is not the definition's to touch, which is what makes
@@ -321,6 +327,7 @@ impl VmMeta {
                     .unwrap_or(0);
                 let meta = Self::from_definition(def, ssh_port, created);
                 meta.save_in(root)?;
+                Self::provision_kept_disks_in(def, root)?;
                 Ok(meta)
             }
             Ok(mut meta) => {
@@ -354,6 +361,23 @@ impl VmMeta {
             dotfiles: Vec::new(),
             created,
         }
+    }
+
+    /// Create the kept disks of `def`'s VM, blank and sparse, if absent —
+    /// exactly the provisioning `soda create` performs (ADR-0014), so that a
+    /// declared VM's first start — which *is* its `create` (ADR-0022) — lays
+    /// down what its persistence mode keeps. Scratch disks are none of this
+    /// function's business: `prepare_disks` makes them fresh at every boot
+    /// and deletes them at stop.
+    fn provision_kept_disks_in(def: &VmDefinition, root: &Path) -> io::Result<()> {
+        let dir = root.join(&def.name);
+        if !def.persist.scratch_data() {
+            storage::ensure_sparse(&dir.join(storage::DATA_IMG), &def.disk)?;
+        }
+        if !def.persist.scratch_home() {
+            storage::ensure_sparse(&dir.join(storage::HOME_IMG), def.home_disk())?;
+        }
+        Ok(())
     }
 }
 
@@ -873,6 +897,71 @@ mod tests {
         assert!(meta.dotfiles.is_empty());
         // The record is on disk, exactly as `create` would have written it.
         assert_eq!(VmMeta::load_in(&root, "agent").unwrap(), meta);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn first_start_provisions_the_kept_disks_like_create() {
+        let root = scratch_dir("provision");
+        let dir = root.join("agent");
+
+        // persist = full: both disks are kept, so both are provisioned.
+        // `prepare_disks` alone cannot do this — its missing-`data.img` case
+        // is the diskless boot of a user VM whose disk was deleted, and the
+        // first start of a declared VM must not boot diskless.
+        let mut full = definition("agent");
+        full.persist = Persist::Full;
+        VmMeta::ensure_for_definition_in(&full, &root).unwrap();
+        assert_eq!(
+            std::fs::metadata(dir.join(storage::DATA_IMG))
+                .unwrap()
+                .len(),
+            8 << 30
+        );
+        assert_eq!(
+            std::fs::metadata(dir.join(storage::HOME_IMG))
+                .unwrap()
+                .len(),
+            1 << 30
+        );
+
+        // persist = home: only the home disk is kept; the data disk is
+        // scratch, made fresh by `prepare_disks` at every boot.
+        std::fs::remove_dir_all(&dir).unwrap();
+        VmMeta::ensure_for_definition_in(&definition("agent"), &root).unwrap();
+        assert!(!dir.join(storage::DATA_IMG).exists());
+        assert_eq!(
+            std::fs::metadata(dir.join(storage::HOME_IMG))
+                .unwrap()
+                .len(),
+            1 << 30
+        );
+
+        // persist = none: both disks are scratch; nothing is provisioned.
+        std::fs::remove_dir_all(&dir).unwrap();
+        let mut none = definition("agent");
+        none.persist = Persist::None;
+        VmMeta::ensure_for_definition_in(&none, &root).unwrap();
+        assert!(!dir.join(storage::DATA_IMG).exists());
+        assert!(!dir.join(storage::HOME_IMG).exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_re_start_never_provisions_a_deleted_disk() {
+        // A VM that already has a record — an adopted user VM, or a declared
+        // VM after a disk was deleted — keeps today's semantics: a `full`
+        // VM whose `data.img` is gone boots diskless rather than silently
+        // starting over on a fresh one. Provisioning is a first-start act.
+        let root = scratch_dir("no-reprovision");
+        let mut full = definition("agent");
+        full.persist = Persist::Full;
+        let first = VmMeta::ensure_for_definition_in(&full, &root).unwrap();
+        std::fs::remove_file(root.join("agent").join(storage::DATA_IMG)).unwrap();
+
+        let again = VmMeta::ensure_for_definition_in(&full, &root).unwrap();
+        assert_eq!(again, first);
+        assert!(!root.join("agent").join(storage::DATA_IMG).exists());
         let _ = std::fs::remove_dir_all(&root);
     }
 

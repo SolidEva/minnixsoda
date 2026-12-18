@@ -1,0 +1,279 @@
+# E2E test for VMs declared in the host config (ADR-0022, chunk 9): the NixOS
+# module renders a VM for an unprivileged user, and the *unchanged* rootless
+# CLI sees and boots it. This is the ADR's test paragraph minus its policy
+# clauses (base ∪ overlay is commit 2):
+#
+#   1. the machine declares a VM via the module for user `alice`;
+#   2. `soda ls` shows it before any start (declared-never-started);
+#   3. `soda create` refuses the name, pointing at the definition;
+#   4. `soda start --net` as alice materializes the data dir (meta.toml,
+#      port, disks) and boots; `soda ssh` works;
+#   5. a host-config change (mem) applies after a restart, while state —
+#      the port assignment, the creation time, the disks' contents —
+#      survives;
+#   6. `soda rm` deletes only the data dir and says the definition remains;
+#      the next `start` re-materializes the VM.
+#
+# Like persist-modes/start-ssh-ready, the test VM has no network, so the
+# guest cannot be nix-built at `start` time: it is prebuilt here and handed
+# to sodabox through its SODABOX_NIX_BUILD seam. The prebuilt guest is a
+# *stand-in* built from the shared fixture (./guest), not from the
+# definition's rendered input — what the CLI *resolves* is still proven
+# here: the stub records its argv, so the test asserts the build was pointed
+# at the definition's guest dir (`resolve_guest_dir`, ADR-0022), not at any
+# user-owned layer. The other half — that the module's *rendered*
+# configuration.nix really parses and evaluates through mkGuest — is
+# mkguest-pin's job (it evaluates the module's own render); the bytes are
+# pinned by module-render.
+#
+# The `nixos-rebuild switch` of step 5 is driven through a specialisation:
+# the machine config declares a second generation with the VM's mem raised,
+# built alongside this one, and the test activates it the way nixos-rebuild
+# does after building — `switch-to-configuration test`, the documented
+# specialisation command (and what upstream's switch-test.nix drives). The
+# eval/build halves of a switch are exercised by module-render, mkguest-pin
+# and this check's own build; the part under test here is the /etc swap and
+# what the CLI does with the new generation: nothing until the next start.
+#
+# Needs nested virtualization on the build host (a KVM guest inside the
+# test VM). Run: nix build .#checks.x86_64-linux.declarative-vms
+{
+  nixpkgs,
+  sodabox,
+}:
+{
+  pkgs,
+  lib,
+  ...
+}:
+let
+  vmName = "agent";
+
+  # The VM the host declares for alice: small sizes (the disks are sparse
+  # either way), persist full so state survives across the restart below.
+  vmConfig = {
+    user = "alice";
+    cpus = 1;
+    mem = "1024M";
+    disk = "1G";
+    homeDisk = "256M";
+    persist = "full";
+  };
+
+  # The stand-in guest, prebuilt like persist-modes' (the test VM has no
+  # network; see the header).
+  guest = import ../guest/mkGuest.nix {
+    guestDir = ./guest;
+    system = pkgs.stdenv.hostPlatform.system;
+    nixpkgs = nixpkgs.outPath;
+  };
+
+  # The SODABOX_NIX_BUILD seam (see persist-modes): print the prebuilt guest
+  # in `nix-build -A kernel -A initrd -A store -A toplevel` order — and
+  # record the argv, so the test can assert which guest dir the CLI
+  # resolved for the build.
+  fakeNixBuild = pkgs.writeShellScript "fake-nix-build" ''
+    printf '%s\n' "$@" >> /tmp/sb-nix-build-args.log
+    printf '%s\n' ${guest.kernel} ${guest.initrd} ${guest.store} ${guest.toplevel}
+  '';
+
+  # sodabox as the unprivileged user (it is rootless by design), with a short
+  # runtime dir (unix socket paths must stay under SUN_LEN).
+  sb = pkgs.writeShellScriptBin "sb" ''
+    exec ${pkgs.util-linux}/bin/runuser -u alice -- env \
+      HOME=/home/alice XDG_RUNTIME_DIR=/run/sb \
+      SODABOX_NIX_BUILD=${fakeNixBuild} \
+      ${lib.getExe sodabox} "$@"
+  '';
+in
+{
+  name = "sodabox-declarative-vms";
+
+  nodes.machine = {
+    virtualisation = {
+      memorySize = 4096;
+      cores = 2;
+      diskSize = 4096;
+    };
+    boot.kernelModules = [
+      "kvm-amd"
+      "kvm-intel"
+    ];
+
+    imports = [ (import ../nixos-module.nix) ];
+
+    sodabox.vms.${vmName} = vmConfig;
+
+    # The host-config change of step 5: a second generation with the VM's
+    # mem raised, built (and GC-rooted) with this one. `nixos-rebuild
+    # switch` to it is the activation below — which must not touch the
+    # running VM; the new definition is picked up at the next start.
+    # (mkForce: the specialisation overrides the base config's value.)
+    specialisation.resized.configuration.sodabox.vms.${vmName}.mem = lib.mkForce "2048M";
+
+    users.users.alice = {
+      isNormalUser = true;
+      extraGroups = [ "kvm" ];
+    };
+    systemd.tmpfiles.rules = [ "d /run/sb 0700 alice users -" ];
+
+    environment.systemPackages = [
+      sb
+      pkgs.openssh
+    ];
+  };
+
+  testScript = ''
+    VM = "agent"
+    D = "/home/alice/.local/share/sodabox"
+    VMDIR = f"{D}/{VM}"
+    DEF = f"/etc/sodabox/vms/{VM}"
+    ARGS_LOG = "/tmp/sb-nix-build-args.log"
+
+    machine.wait_for_unit("multi-user.target")
+    machine.succeed("test -c /dev/kvm")
+
+    def start():
+        # Detached start; its own output goes to a file so the backgrounded
+        # supervisor never holds the test driver's pipe open. `start --net`
+        # itself blocks until the guest is reachable over SSH.
+        machine.succeed(f"sb start {VM} --net >/tmp/start.log 2>&1")
+        machine.wait_until_succeeds(f"sb ssh {VM} -- true", timeout=900)
+
+    def stop():
+        machine.succeed(f"sb stop {VM}")
+        # The supervisor releases the data-disk lock last — after deleting
+        # the scratch disks — so a free lock means the stop has completed.
+        machine.wait_until_succeeds(f"flock -n {VMDIR}/data.img.lock true", timeout=300)
+
+    def guest(cmd):
+        return machine.succeed(f"sb ssh {VM} -- '{cmd}'")
+
+    def meta_field(field):
+        out = machine.succeed(f"sed -n 's/^{field} = //p' {VMDIR}/meta.toml")
+        return out.strip().strip('"')
+
+    def ls_row():
+        listing = machine.succeed("sb ls")
+        rows = [l.split() for l in listing.splitlines()[1:]]
+        row = next(r for r in rows if r[0] == VM)
+        return listing, row
+
+    with subtest("the module rendered the definition under /etc/sodabox"):
+        definition = machine.succeed(f"cat {DEF}/definition.toml")
+        assert 'name = "agent"' in definition, definition
+        assert 'user = "alice"' in definition, definition
+        assert 'cpus = 1' in definition and 'mem = "1024M"' in definition, definition
+        assert 'disk = "1G"' in definition and 'homeDisk = "256M"' in definition, definition
+        assert 'persist = "full"' in definition, definition
+        conf = machine.succeed(f"cat {DEF}/guest/configuration.nix")
+        assert 'networking.hostName = "agent";' in conf, conf
+        # The pin is the host's own nixpkgs source, resolved through the
+        # /etc → /etc/static → store symlink chain.
+        pin = machine.succeed(f"readlink -f {DEF}/guest/nixpkgs").strip()
+        assert pin == "${nixpkgs.outPath}", pin
+
+    with subtest("a declared VM lists as declared before it is ever started"):
+        listing, row = ls_row()
+        # The row carries the definition's shape (host config is
+        # authoritative), and there is no state to probe yet.
+        assert row[1:5] == ["1", "1024M", "1G", "full"], listing
+        assert row[5] == "declared-never-started", listing
+        assert " ".join(row[6:]) == "never started", listing
+
+    with subtest("create refuses a declared name, pointing at the definition"):
+        out = machine.fail(f"sb create {VM} 2>&1")
+        assert "is declared in the host config" in out, out
+        assert f"{DEF}/definition.toml" in out, out
+        machine.succeed(f"test ! -e {VMDIR}")
+
+    with subtest("rm before a first start says there is no state to remove"):
+        out = machine.fail(f"sb rm {VM} --yes 2>&1")
+        assert "has not been started" in out, out
+        assert "no VM state to remove" in out, out
+        assert "remains" in out, out
+
+    with subtest("the first start materializes the data dir and boots"):
+        machine.succeed(f"rm -f {ARGS_LOG}")
+        start()
+        # meta.toml, exactly what `create` would have written from the
+        # definition: the shape fields and an allocator-assigned ssh port,
+        # and no dotfile record (collections are not part of a definition).
+        meta = machine.succeed(f"cat {VMDIR}/meta.toml")
+        assert 'name = "agent"' in meta, meta
+        assert 'cpus = 1' in meta and 'mem = "1024M"' in meta, meta
+        assert 'disk = "1G"' in meta and 'home_disk = "256M"' in meta, meta
+        assert 'persist = "full"' in meta, meta
+        assert "dotfiles" not in meta, meta
+        machine.succeed(f"test -e {VMDIR}/data.img && test -e {VMDIR}/home.img")
+        # Commit 1 renders and materializes no policy: deny-by-default
+        # needs no file (base ∪ overlay is commit 2).
+        machine.succeed(f"test ! -e {VMDIR}/policy.toml")
+        # The guest input came from the definition: the build ran against
+        # the rendered guest dir, not any user-owned layer.
+        args = machine.succeed(f"tr '\\n' ' ' < {ARGS_LOG}")
+        assert f"--argstr guestDir {DEF}/guest " in args, args
+        assert "up" in guest("echo up")
+        port = meta_field("ssh_port")
+        created = meta_field("created")
+        mem_before = int(guest("grep MemTotal /proc/meminfo").split()[1])
+
+    with subtest("a started declared VM lists as declared and running"):
+        listing, row = ls_row()
+        assert row[5] == "declared", listing
+        assert " ".join(row[6:]) == "running", listing
+
+        # State on both disks (persist = full keeps them): the markers must
+        # survive the restart below.
+        guest("echo data > /var/work/keep && echo home > /root/keep")
+
+    with subtest("a host-config change applies at the next start, state survives"):
+        # `nixos-rebuild switch` to the resized generation: activating it is
+        # what swaps the /etc/sodabox symlinks to the new store paths.
+        machine.succeed("test -x /run/current-system/specialisation/resized/bin/switch-to-configuration")
+        machine.succeed("/run/current-system/specialisation/resized/bin/switch-to-configuration test 2>&1")
+        definition = machine.succeed(f"cat {DEF}/definition.toml")
+        assert 'mem = "2048M"' in definition, definition
+        # The switch never touches the running VM (ADR-0022)…
+        assert "still up" in guest("echo still up")
+        # …while the listing already shows the definition's new shape — the
+        # host config is authoritative for the row.
+        listing, row = ls_row()
+        assert row[2] == "2048M", listing
+        assert " ".join(row[6:]) == "running", listing
+
+        stop()
+        start()
+        # The record is refreshed from the definition (no lying meta), while
+        # what only the data dir can know — the port assignment (ADR-0011)
+        # and the creation time — survives.
+        assert meta_field("mem") == "2048M"
+        assert meta_field("ssh_port") == port
+        assert meta_field("created") == created
+        # The guest really boots with the new memory…
+        mem_after = int(guest("grep MemTotal /proc/meminfo").split()[1])
+        assert mem_after > mem_before * 1.5, (mem_before, mem_after)
+        # …and the disks' contents survived the reshape.
+        assert guest("cat /var/work/keep").strip() == "data"
+        assert guest("cat /root/keep").strip() == "home"
+        stop()
+
+    with subtest("rm deletes only the data dir; the definition remains"):
+        out = machine.succeed(f"sb rm {VM} --yes 2>&1")
+        assert f"removed VM '{VM}' and its disks" in out, out
+        assert f"the definition at {DEF}/definition.toml remains" in out, out
+        assert f"re-created on the next `soda start {VM}`" in out, out
+        machine.succeed(f"test ! -e {VMDIR}")
+        machine.succeed(f"test -f {DEF}/definition.toml")
+        # Back to never-started in the listing — the declaration survives.
+        listing, row = ls_row()
+        assert row[5] == "declared-never-started", listing
+        assert " ".join(row[6:]) == "never started", listing
+
+    with subtest("the next start re-materializes the VM from the definition"):
+        start()
+        machine.succeed(f"test -f {VMDIR}/meta.toml")
+        assert "up" in guest("echo up")
+        stop()
+  '';
+}
