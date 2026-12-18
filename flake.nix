@@ -52,6 +52,15 @@
       #   nixpkgs.overlays = [ sodabox.overlays.default ];
       overlays.default = import ./nix/overlay.nix;
 
+      # The NixOS host module (ADR-0022): renders `sodabox.vms.*` into
+      # read-only definitions under /etc/sodabox/ for the unchanged rootless
+      # CLI. Also importable without flakes from a checkout/tarball:
+      #   imports = [ (import /path/to/sodabox/nix/nixos-module.nix) ];
+      nixosModules = {
+        sodabox = import ./nix/nixos-module.nix;
+        default = self.nixosModules.sodabox;
+      };
+
       apps = forAllSystems (
         system: pkgs: rec {
           sodabox = {
@@ -135,6 +144,13 @@
           mkguest-pin = import ./nix/tests/mkguest-pin.nix {
             inherit nixpkgs pkgs;
           };
+          # Render-only NixOS test (ADR-0022, chunk 8): the module renders a
+          # declared VM's three files under /etc/sodabox — a plain VM, no
+          # nested KVM, no guest build, so it runs on every system; see the
+          # header of nix/tests/module-render.nix.
+          module-render = pkgs.testers.runNixOSTest (
+            import ./nix/tests/module-render.nix { inherit nixpkgs; }
+          );
         }
         // nixpkgs.lib.optionalAttrs (system == "x86_64-linux") {
           persist-modes = pkgs.testers.runNixOSTest (
