@@ -1000,6 +1000,10 @@ fn apply_edit(
 ) -> anyhow::Result<()> {
     use sodabox_common::policy::PolicyFile;
 
+    // A declared VM's policy is the host config's (ADR-0022): the runtime
+    // verbs would write a data-dir file the supervisor does not read for
+    // it, so they are refused up front — before the lock, before any write.
+    refuse_declared_policy_edit(vm)?;
     // A VM must exist to have a policy (catches typos before we write a file).
     if !sodabox_common::vm::VmMeta::path(vm).is_file() {
         anyhow::bail!("no such VM '{vm}' — run `soda create {vm}` first");
@@ -1042,6 +1046,28 @@ fn validate_and_save(
     file.save(vm)
         .map_err(|e| anyhow::anyhow!("writing policy.toml: {e}"))?;
     file.policy().map_err(|e| anyhow::anyhow!(e))
+}
+
+/// The refusal every runtime policy verb shares (ADR-0022): a VM declared
+/// in the host config takes its policy from `sodabox.vms.<name>.policy`,
+/// rendered read-only under the definitions root — for now there is no
+/// runtime-editable policy for it at all, so `allow`/`revoke`/`block`/
+/// `profile add`/`policy edit`, the TUI's approvals and the gateway/quota
+/// settings all stop here instead of writing a file nothing reads. The
+/// base ∪ overlay merge the ADR describes is a later commit.
+pub(crate) fn refuse_declared_policy_edit(vm: &str) -> anyhow::Result<()> {
+    use sodabox_common::definition::VmDefinition;
+    match VmDefinition::declared(vm) {
+        Ok(Some(_)) => anyhow::bail!(
+            "VM '{vm}' is declared in the host config — its policy comes from \
+             sodabox.vms.{vm}.policy; runtime policy edits are not available \
+             for declared VMs yet"
+        ),
+        Ok(None) => Ok(()),
+        Err(e) => Err(anyhow::anyhow!(
+            "checking whether '{vm}' is declared in the host config: {e}"
+        )),
+    }
 }
 
 /// Push `policy` to the running supervisor via `PolicySet`. If the VM is not
@@ -1339,8 +1365,24 @@ fn policy(action: PolicyAction) -> anyhow::Result<()> {
 /// Apply `policy.toml` as it stands, for a file changed outside `soda`. The
 /// version always bumps, since a hand edit leaves it alone and the live version
 /// is how `policy show` and the TUI notice a change.
+///
+/// A declared VM has no hand-editable file: its base is the definition's
+/// read-only render, so this re-reads and re-validates it — no version bump,
+/// no save — and pushes it live. That is also how a host-config change
+/// reaches a running declared VM without a restart (ADR-0022).
 fn policy_push(vm: String) -> anyhow::Result<()> {
     use sodabox_common::policy::PolicyFile;
+
+    if is_declared(&vm)? {
+        let policy = sodabox_common::policy::VmPolicy::load(&vm)
+            .map_err(|e| anyhow::anyhow!("reading policy: {e}"))?;
+        validate_policy(&policy)?;
+        println!(
+            "policy for '{vm}' comes from the host config (v{}) — read-only; pushing it live",
+            policy.version
+        );
+        return push_live(&vm, &policy);
+    }
 
     if !sodabox_common::vm::VmMeta::path(&vm).is_file() {
         anyhow::bail!("no such VM '{vm}' — run `soda create {vm}` first");
@@ -1352,18 +1394,80 @@ fn policy_push(vm: String) -> anyhow::Result<()> {
     push_live(&vm, &policy)
 }
 
+/// Whether `vm` is declared in the host config (ADR-0022).
+fn is_declared(vm: &str) -> anyhow::Result<bool> {
+    use sodabox_common::definition::VmDefinition;
+    Ok(VmDefinition::declared(vm)
+        .map_err(|e| anyhow::anyhow!(e))?
+        .is_some())
+}
+
+/// Compile a policy the way a load does, without writing anything: the
+/// check `validate_and_save` makes before persisting, for the read-only
+/// base of a declared VM.
+fn validate_policy(policy: &sodabox_common::policy::VmPolicy) -> anyhow::Result<()> {
+    use sodabox_common::allowlist::Allowlist;
+    use sodabox_common::blocklist::Blocklist;
+
+    Allowlist::from_policy(policy).map_err(|e| anyhow::anyhow!("invalid policy: {e}"))?;
+    Blocklist::from_policy(policy).map_err(|e| anyhow::anyhow!("invalid policy: {e}"))?;
+    policy
+        .validate_models()
+        .map_err(|e| anyhow::anyhow!("invalid policy: {e}"))
+}
+
 /// Print the persisted `policy.toml` as written (comments, including profile
 /// provenance, included), plus the live version if the VM is running.
+/// Print the persisted `policy.toml` as written (comments, including profile
+/// provenance, included), plus the live version if the VM is running. A
+/// declared VM's policy is the definition's read-only render: printed with
+/// its provenance instead, plus a note when a data-dir `policy.toml` sits
+/// there unread (an adopted user VM's old file — ADR-0022, for now).
 fn policy_show(vm: String) -> anyhow::Result<()> {
     use sodabox_common::policy::PolicyFile;
     use sodabox_common::protocol::{Request, Response};
     use sodabox_supervisor::control::ControlClient;
 
-    let file = PolicyFile::load(&vm).map_err(|e| anyhow::anyhow!("reading policy: {e}"))?;
-    let policy = file
-        .policy()
-        .map_err(|e| anyhow::anyhow!("reading policy: {e}"))?;
-    println!("# policy for '{vm}' (persisted)\n{file}");
+    // (the policy, its file text, the header line, what the drift report
+    // calls the on-disk side)
+    let (policy, text, header, source) = if is_declared(&vm)? {
+        let path = sodabox_common::definition::VmDefinition::policy_path(&vm);
+        let text = std::fs::read_to_string(&path)
+            .map_err(|e| anyhow::anyhow!("reading {}: {e}", path.display()))?;
+        let policy: sodabox_common::policy::VmPolicy =
+            toml::from_str(&text).map_err(|e| anyhow::anyhow!("{}: {e}", path.display()))?;
+        (
+            policy,
+            text,
+            format!("# policy for '{vm}' (declared in the host config — read-only)"),
+            "definition",
+        )
+    } else {
+        let file = PolicyFile::load(&vm).map_err(|e| anyhow::anyhow!("reading policy: {e}"))?;
+        let policy = file
+            .policy()
+            .map_err(|e| anyhow::anyhow!("reading policy: {e}"))?;
+        (
+            policy,
+            file.to_string(),
+            format!("# policy for '{vm}' (persisted)"),
+            "persisted",
+        )
+    };
+
+    println!("{header}");
+    print!("{text}");
+    if source == "definition" {
+        // An adopted user VM may still have its hand-built file; say that it
+        // is dead rather than let it read as the policy in force.
+        let stale = PolicyFile::path(&vm);
+        if stale.is_file() {
+            println!(
+                "# note: {} exists but is not consulted for a declared VM (ADR-0022)",
+                stale.display()
+            );
+        }
+    }
 
     // If it's running, report the live version so drift is visible.
     let live = rt()?.block_on(async {
@@ -1376,7 +1480,7 @@ fn policy_show(vm: String) -> anyhow::Result<()> {
     match live {
         Some(v) if v == policy.version => println!("# live: running, policy v{v} (in sync)"),
         Some(v) => println!(
-            "# live: running, policy v{v} (persisted is v{})",
+            "# live: running, policy v{v} ({source} is v{})",
             policy.version
         ),
         None => println!("# live: not running"),
@@ -1385,10 +1489,13 @@ fn policy_show(vm: String) -> anyhow::Result<()> {
 }
 
 /// Open the persisted `policy.toml` in `$EDITOR`, then validate and push live.
+/// A declared VM has no runtime-editable policy (ADR-0022): the editor would
+/// open a file nothing reads, so it is refused with the host-config pointer.
 fn policy_edit(vm: String) -> anyhow::Result<()> {
     use sodabox_common::allowlist::Allowlist;
     use sodabox_common::policy::PolicyFile;
 
+    refuse_declared_policy_edit(&vm)?;
     if !sodabox_common::vm::VmMeta::path(&vm).is_file() {
         anyhow::bail!("no such VM '{vm}' — run `soda create {vm}` first");
     }

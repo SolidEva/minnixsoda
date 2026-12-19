@@ -6,8 +6,19 @@
   only), the read-only definitions root under `/etc/sodabox`, and the
   unchanged rootless CLI seeing and booting declared VMs (`ls` labels,
   `create` refusal, first-`start` materialization, `rm` data-dir-only),
-  with the render and nested-KVM e2e checks. Base ∪ overlay policy,
-  `autoStart` and the rest of this ADR are later commits.
+  with the render and nested-KVM e2e checks. The gateway/model-alias
+  policy options, `autoStart` and the rest of this ADR are later commits.
+- **Implemented (2026-12-19):** the base egress policy —
+  `sodabox.vms.<name>.policy` renders `policy.toml` (rules + blocklist,
+  validated at rebuild with the allowlist's own parsers; an unset policy
+  is a declared deny-by-default, rendered for every declared VM). A
+  declared VM's policy is the definition's alone for now — no overlay:
+  the runtime editing verbs are refused with a pointer at the host
+  config, a data-dir `policy.toml` is not consulted, `policy show`
+  prints the read-only base with its provenance, and `policy push`
+  live-swaps a switched base into a running VM. The nested-KVM e2e
+  proves enforcement end to end: allowed and blocklisted probes, the
+  ignored data-dir poison, and the push-after-switch flow.
 - **Implemented (2026-12-18):** host-declared providers —
   `sodabox.providers.<name>` renders `/etc/sodabox/providers/<name>.toml`;
   a declared VM resolves its providers from there and, for now, from
@@ -175,9 +186,11 @@ $XDG_DATA_HOME/sodabox/<vm>/           (unchanged: user-owned, mutable)
   in state, not in the definition), write the data-dir `meta.toml` record,
   and let `prepare_disks` make blank sparse disks (ADR-0008/0014).
 - **Adoption:** a declared VM whose data dir already exists (a user VM of the
-  same name) adopts it — disks, ledger and events survive, the old
-  `policy.toml` becomes the overlay verbatim, and resources, guest and base
-  policy come from the definition from then on.
+  same name) adopts it — disks, ledger and events survive, and resources,
+  guest and base policy come from the definition from then on. *Amended
+  2026-12-19:* the old `policy.toml` is left in place but **not consulted**
+  (the first start and `policy show` say so); making it the overlay is
+  deferred with the base ∪ overlay merge below.
 - `rm` on a declared VM deletes the data dir only and says the definition
   remains; the VM re-materializes on next `start`. Removing it for good means
   removing it from the host config.
@@ -190,31 +203,47 @@ $XDG_DATA_HOME/sodabox/<vm>/           (unchanged: user-owned, mutable)
 
 ### Policy: base ∪ overlay
 
-- The definition's `policy.toml` is the **base**. The data dir holds the
-  **overlay** — the same TOML format, written by the same comment-preserving
-  `PolicyFile` editor (ADR-0015), seeded with a header that says the base
-  comes from the host config.
-- Effective policy = base ∪ overlay, merged with the profile-merge semantics
-  (ADR-0015): duplicates skipped, provenance kept (`# from host config` /
-  `# runtime`). Enforcement is untouched — deny-by-default, live `PolicySet`
-  swaps (ADR-0006).
-- **The base owns settings; the overlay may only grant.** `[gateway] enabled`
-  and the VM-wide quota mode come from the base: `soda gateway enable` on a VM
-  whose base leaves the gateway off is refused, pointing at the host config.
-  Everything additive — `[[rules]]`, `[[blocklist]]`, `[[models]]` aliases,
-  per-alias `quota = "unlimited"` — works at runtime exactly as today, landing
-  in the overlay. `soda profile add` merges into the overlay too. Quota
-  grants stay in the ledger (ADR-0020): balances are state, not policy, so
-  the module never touches them.
-- `soda policy show` prints base and overlay with provenance; `policy edit`
-  opens the overlay. `soda policy push` re-reads base ∪ overlay and
-  live-swaps it into the running supervisor — that is also how a host-config
-  change reaches a running VM without a restart.
+*Amended 2026-12-19.* What ships now is the **base only**: the definition's
+`policy.toml` is the whole policy of a declared VM, the base ∪ overlay
+merge below is the deferred target. Concretely, until it lands:
+
+- The base renders for every declared VM — an unset `policy` is a declared
+  deny-by-default — validated at rebuild with the same parsers the proxy
+  compiles rules with, so a rule the allowlist would refuse fails the
+  `nixos-rebuild`, not the first connection. Its `version` is derived from
+  the rendered content, so `policy show` can see a running VM lag its
+  definition after a switch.
+- **The runtime editing verbs are refused** — `allow`, `revoke`, `block`,
+  `profile add`, `policy edit`, the TUI's approvals (ADR-0021), `gateway
+  enable/disable`, `model add/rm`, `quota unlimited/limited` — with a
+  pointer at `sodabox.vms.<name>.policy`: their writes would be dead.
+  `quota grant` still works (the ledger is state, not policy, ADR-0020),
+  and so do the read-only verbs.
+- `soda policy show` prints the base with its provenance — and says when a
+  data-dir `policy.toml` sits there unread (an adopted user VM's old
+  file). `soda policy push` re-reads the base and live-swaps it into the
+  running supervisor — that is also how a host-config change reaches a
+  running VM without a restart.
 - Otherwise, **`nixos-rebuild switch` never touches a running VM**: the new
   generation is picked up at the next `start`. Restarting VMs implicitly
   would kill running agents, so it is never done for you.
-- User VMs are unchanged: their data-dir `policy.toml` is the whole policy
-  (an empty base).
+- User VMs are unchanged: their data-dir `policy.toml` is the whole policy.
+
+*Deferred target:* the data dir holds the **overlay** — the same TOML
+format, written by the same comment-preserving `PolicyFile` editor
+(ADR-0015), seeded with a header that says the base comes from the host
+config. Effective policy = base ∪ overlay, merged with the profile-merge
+semantics (ADR-0015): duplicates skipped, provenance kept (`# from host
+config` / `# runtime`). Enforcement stays untouched — deny-by-default,
+live `PolicySet` swaps (ADR-0006). **The base owns settings; the overlay
+may only grant:** `[gateway] enabled` and the VM-wide quota mode come from
+the base — `soda gateway enable` on a VM whose base leaves the gateway off
+is refused, pointing at the host config — while everything additive
+(`[[rules]]`, `[[blocklist]]`, `[[models]]` aliases, per-alias
+`quota = "unlimited"`) works at runtime exactly as today, landing in the
+overlay; `soda profile add` merges into the overlay too. Quota grants
+stay in the ledger (ADR-0020): balances are state, not policy, so the
+module never touches them.
 
 ### Providers
 

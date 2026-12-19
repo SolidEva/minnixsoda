@@ -86,6 +86,14 @@ impl VmDefinition {
         paths::vm_definition_dir(vm).join("definition.toml")
     }
 
+    /// `<definitions root>/vms/<vm>/policy.toml` — the base policy the NixOS
+    /// module renders next to the definition (ADR-0022): the *whole* policy
+    /// of a declared VM for now — the data-dir file is not consulted — and
+    /// read-only like everything under the definitions root.
+    pub fn policy_path(vm: &str) -> PathBuf {
+        paths::vm_definition_dir(vm).join("policy.toml")
+    }
+
     /// Load `definition.toml` for `vm` from the definitions root. A missing
     /// definition is `NotFound` — the VM is simply not declared. Anything
     /// unparseable or invalid is `InvalidData` naming the file: never skip a

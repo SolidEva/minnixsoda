@@ -1,9 +1,9 @@
 # E2E test for VMs declared in the host config (ADR-0022, chunk 9): the NixOS
 # module renders a VM for an unprivileged user, and the *unchanged* rootless
-# CLI sees and boots it. This is the ADR's test paragraph minus its policy
-# clauses (base ∪ overlay is a later commit), plus the host-declared
-# provider's CLI visibility (the gateway-side provider resolution is
-# inference-gateway's to check):
+# CLI sees and boots it. This is the ADR's test paragraph minus its
+# gateway/autoStart clauses, plus the host-declared provider's CLI visibility
+# (the gateway-side provider resolution is inference-gateway's to check) and
+# the declared egress policy end to end:
 #
 #   1. the machine declares a VM via the module for user `alice`;
 #   2. `soda ls` shows it before any start (declared-never-started);
@@ -15,6 +15,15 @@
 #      survives;
 #   6. `soda rm` deletes only the data dir and says the definition remains;
 #      the next `start` re-materializes the VM.
+#
+# The policy subtests pin ADR-0022's "for now" rules with real egress
+# probes against a listener on the machine itself: the guest may reach the
+# allowed port and not the blocklisted one; the runtime editing verbs
+# (`soda allow`, `policy edit`) are refused with a pointer at
+# `sodabox.vms.agent.policy`; a poison `policy.toml` written into the data
+# dir is not consulted (a restart keeps enforcing the definition); and a
+# host-config policy change reaches a running VM only via `soda policy
+# push` — the switch never touches it — and at the next start on its own.
 #
 # Like persist-modes/start-ssh-ready, the test VM has no network, so the
 # guest cannot be nix-built at `start` time: it is prebuilt here and handed
@@ -62,6 +71,23 @@ let
     persist = "full";
   };
 
+  # The egress target of the policy subtests: an address the test script
+  # assigns to the machine at runtime, outside the addresses QEMU's SLIRP
+  # net hands out (the nested guest's own passt netns mirrors the same
+  # 10.0.2.0/24, but in its own namespace — 10.0.2.99 is free in the host
+  # netns and unreachable-by-accident in the guest's).
+  policyTarget = "10.0.2.99";
+
+  # A data-dir policy the declared VM must not read: allows everything. If
+  # the start path consulted it, the blocked probe below would connect.
+  poisonPolicy = pkgs.writeText "policy.toml" ''
+    version = 1
+
+    [[rules]]
+    kind = "ip"
+    cidr = "0.0.0.0/0"
+  '';
+
   # The stand-in guest, prebuilt like persist-modes' (the test VM has no
   # network; see the header).
   guest = import ../guest/mkGuest.nix {
@@ -104,7 +130,30 @@ in
 
     imports = [ (import ../nixos-module.nix) ];
 
-    sodabox.vms.${vmName} = vmConfig;
+    sodabox.vms.${vmName} = vmConfig // {
+      # The declared egress policy (ADR-0006/0022): the guest may reach the
+      # probe target on 8099, and 8098 is on the blocklist — refused
+      # without parking, so the probes below are fast and deterministic.
+      # The runtime editing verbs are refused for a declared VM; the
+      # enforcement e2e is the probes in the test script.
+      policy = {
+        rules = [
+          {
+            kind = "ip";
+            cidr = policyTarget;
+            ports = "8099";
+            proto = "tcp";
+          }
+        ];
+        blocklist = [
+          {
+            kind = "ip";
+            cidr = policyTarget;
+            ports = "8098";
+          }
+        ];
+      };
+    };
 
     # A host-declared provider (ADR-0022): the bytes are module-render's;
     # this test pins that the *CLI* sees the host declaration — `provider
@@ -123,7 +172,36 @@ in
     # switch` to it is the activation below — which must not touch the
     # running VM; the new definition is picked up at the next start.
     # (mkForce: the specialisation overrides the base config's value.)
-    specialisation.resized.configuration.sodabox.vms.${vmName}.mem = lib.mkForce "2048M";
+    # Its policy also grows an allow rule for the blocklisted 8098 — an
+    # allow rule wins over a blocklist entry, and the push subtest below
+    # proves a running VM sees the change only via `soda policy push`.
+    specialisation.resized.configuration.sodabox.vms.${vmName} = {
+      mem = lib.mkForce "2048M";
+      policy.rules = [
+        {
+          kind = "ip";
+          cidr = policyTarget;
+          ports = "8098";
+          proto = "tcp";
+        }
+      ];
+    };
+
+    # The egress targets: the test script assigns ${policyTarget} to the
+    # machine, and these listeners greet every connection — the policy
+    # probes read the greeting, because a bare TCP connect cannot tell
+    # allowed from parked-for-approval (the proxy accepts first either
+    # way), nor allowed from dialed-but-nobody-home. One listener per
+    # probe port: 8099 is allowed by the base policy, 8098 is blocklisted
+    # until the resized specialisation's allow rule wins over the entry.
+    systemd.services.policy-target = {
+      wantedBy = [ "multi-user.target" ];
+      serviceConfig.ExecStart = "${pkgs.nmap}/bin/ncat -lk --sh-exec 'echo POLICY_OK' 8099";
+    };
+    systemd.services.policy-target-blocked = {
+      wantedBy = [ "multi-user.target" ];
+      serviceConfig.ExecStart = "${pkgs.nmap}/bin/ncat -lk --sh-exec 'echo POLICY_OK' 8098";
+    };
 
     users.users.alice = {
       isNormalUser = true;
@@ -162,6 +240,24 @@ in
 
     def guest(cmd):
         return machine.succeed(f"sb ssh {VM} -- '{cmd}'")
+
+    # The egress-probe target: an address the script assigns to the machine
+    # itself; the proxy dials allowed flows from the host netns, so a
+    # connect proves the policy allowed it.
+    T = "10.0.2.99"
+
+    def egress(port, allowed):
+        # A bare TCP connect cannot tell allowed from denied: the proxy
+        # accepts every connection first and parks unmatched ones for
+        # approval. So the probe reads the listener's greeting — data
+        # flows only when the proxy actually dialed the target — and a
+        # parked flow just runs into the timeout.
+        cmd = f'timeout 6 bash -c "exec 3<>/dev/tcp/{T}/{port}; head -c 8 <&3"'
+        try:
+            out = guest(cmd)
+        except Exception:
+            out = ""  # parked (or reset): no data within the timeout
+        assert ("POLICY_O" in out) == allowed, (port, out)
 
     def meta_field(field):
         out = machine.succeed(f"sed -n 's/^{field} = //p' {VMDIR}/meta.toml")
@@ -203,6 +299,25 @@ in
         shown = machine.succeed("sb provider show example")
         assert 'base_url = "https://example.invalid/v1"' in shown, shown
 
+    with subtest("the declared policy renders read-only and shows with provenance"):
+        pol = machine.succeed(f"cat {DEF}/policy.toml")
+        assert pol.startswith("# sodabox egress policy"), pol
+        assert 'cidr = "10.0.2.99"' in pol and 'ports = "8099"' in pol, pol
+        assert 'ports = "8098"' in pol, pol
+        shown = machine.succeed("sb policy show --vm agent")
+        assert "declared in the host config" in shown, shown
+        assert 'cidr = "10.0.2.99"' in shown, shown
+        assert "# live: not running" in shown, shown
+
+    with subtest("runtime policy edits are refused, pointing at the host config"):
+        out = machine.fail("sb allow ip 10.9.9.9 --vm agent 2>&1")
+        assert "is declared in the host config" in out, out
+        assert "sodabox.vms.agent.policy" in out, out
+        # Refused before any write: no data-dir policy appears.
+        machine.succeed(f"test ! -e {VMDIR}/policy.toml")
+        out = machine.fail("sb policy edit --vm agent 2>&1")
+        assert "runtime policy edits" in out, out
+
     with subtest("a declared VM lists as declared before it is ever started"):
         listing, row = ls_row()
         # The row carries the definition's shape (host config is
@@ -236,8 +351,9 @@ in
         assert 'persist = "full"' in meta, meta
         assert "dotfiles" not in meta, meta
         machine.succeed(f"test -e {VMDIR}/data.img && test -e {VMDIR}/home.img")
-        # Commit 1 renders and materializes no policy: deny-by-default
-        # needs no file (base ∪ overlay is commit 2).
+        # The data dir gets no policy: a declared VM's policy is the
+        # definition's read-only render (ADR-0022), never materialized
+        # into user state.
         machine.succeed(f"test ! -e {VMDIR}/policy.toml")
         # The guest input came from the definition: the build ran against
         # the rendered guest dir, not any user-owned layer.
@@ -248,6 +364,18 @@ in
         created = meta_field("created")
         mem_before = int(guest("grep MemTotal /proc/meminfo").split()[1])
 
+    with subtest("the guest's egress follows the declared policy"):
+        # The probe target: an address on the machine itself. The allow
+        # rule's port connects through the proxy; the blocklisted port is
+        # refused at once (no approval parking) and logged.
+        machine.succeed(f"ip addr add {T}/32 dev eth0")
+        machine.wait_for_unit("policy-target.service")
+        machine.wait_for_unit("policy-target-blocked.service")
+        egress(8099, True)
+        egress(8098, False)
+        logs = machine.succeed(f"sb logs {VM}")
+        assert "BLOCK" in logs, logs
+
     with subtest("a started declared VM lists as declared and running"):
         listing, row = ls_row()
         assert row[5] == "declared", listing
@@ -256,6 +384,21 @@ in
         # State on both disks (persist = full keeps them): the markers must
         # survive the restart below.
         guest("echo data > /var/work/keep && echo home > /root/keep")
+
+    with subtest("a user-written data-dir policy.toml is not consulted"):
+        # A poison policy allowing everything — if the start path read it,
+        # the blocklisted port would connect after the restart below.
+        machine.succeed(
+            f"runuser -u alice -- install -D -m 0644 ${poisonPolicy} {VMDIR}/policy.toml"
+        )
+        # `policy show` says the stale file is dead instead of letting it
+        # read as the policy in force.
+        shown = machine.succeed("sb policy show --vm agent")
+        assert "exists but is not consulted" in shown, shown
+        stop()
+        start()
+        egress(8098, False)
+        egress(8099, True)
 
     with subtest("a host-config change applies at the next start, state survives"):
         # `nixos-rebuild switch` to the resized generation: activating it is
@@ -272,6 +415,20 @@ in
         assert row[2] == "2048M", listing
         assert " ".join(row[6:]) == "running", listing
 
+        # The switch also changed the policy: the definition now allows the
+        # blocklisted 8098 (an allow rule wins over a blocklist entry) — but
+        # the running VM is untouched, so 8098 is still refused…
+        egress(8098, False)
+        # …and `policy show` sees the drift: the live version is the old
+        # base's, the definition's differs.
+        shown = machine.succeed("sb policy show --vm agent")
+        assert "definition is v" in shown, shown
+        # A push swaps the new base in live, without a restart.
+        out = machine.succeed("sb policy push --vm agent")
+        assert "comes from the host config" in out, out
+        egress(8098, True)
+        assert "still up" in guest("echo still up")
+
         stop()
         start()
         # The record is refreshed from the definition (no lying meta), while
@@ -286,6 +443,8 @@ in
         # …and the disks' contents survived the reshape.
         assert guest("cat /var/work/keep").strip() == "data"
         assert guest("cat /root/keep").strip() == "home"
+        # The new base applies at the next start too: 8098 stays allowed.
+        egress(8098, True)
         stop()
 
     with subtest("rm deletes only the data dir; the definition remains"):

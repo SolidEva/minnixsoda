@@ -3,11 +3,12 @@
 # VMs and providers through the module and asserts what was rendered under
 # /etc/sodabox:
 #
-#   - exactly the three files per VM exist — definition.toml,
+#   - exactly the four files per VM exist — definition.toml, policy.toml,
 #     guest/configuration.nix, guest/nixpkgs — and the one file per
-#     provider, providers/<name>.toml — and nothing else: no policy.toml
-#     is rendered (nothing reads a base yet; rendering one would be silent
-#     drift);
+#     provider, providers/<name>.toml — and nothing else: the gateway and
+#     model-alias parts of a policy are a later commit, so a declared VM's
+#     rendered policy has no [gateway]/[[models]] (the gateway stays off
+#     for declared VMs until then);
 #   - definition.toml is byte-compatible with the CLI's file contract:
 #     crates/common/src/definition.rs pins the Rust side of the same bytes,
 #     so two independent renderers have to keep agreeing. One VM exercises
@@ -23,6 +24,15 @@
 #     in the let block prove the module rejects at *eval* what
 #     `Provider::parse` rejects at load, so a bad host config fails the
 #     rebuild, never a first request;
+#   - policy.toml is byte-compatible with `VmPolicy` (crates/common/src/
+#     policy.rs, whose test pins the same bytes from the Rust side): the
+#     provenance header, a content-derived `version`, `[[rules]]` tables
+#     with `kind` first, then `[[blocklist]]`. One VM exercises every rule
+#     kind and both blocklist kinds, one exercises the declared
+#     deny-by-default (an unset policy is an empty file, not a missing
+#     one) — and the negative cases prove the module rejects at *eval*
+#     what `Rule::validate`/`BlocklistEntry::validate` and the allowlist
+#     parsers reject at load;
 #   - the generated configuration.nix carries the hostname (from the VM
 #     name), the packages as store paths and the extraConfig — and nothing
 #     for a VM that sets none of those;
@@ -32,9 +42,9 @@
 #
 # The module is imported by path the way a non-flake host does (the
 # tarball), and evaluated standalone below to pin the option surface: the
-# per-VM deferred options (policy, gateway, autoStart) must not exist yet
-# — adding them in later commits is non-breaking — and sodabox.providers
-# exposes exactly the provider options this commit renders.
+# per-VM deferred options (gateway, autoStart) must not exist yet — adding
+# them in later commits is non-breaking — and sodabox.providers exposes
+# exactly the provider options this commit renders.
 #
 # Run: nix build .#checks.x86_64-linux.module-render
 { nixpkgs }:
@@ -62,10 +72,9 @@ let
 
   surfaceAssertions =
     let
-      # Later commits (ADR-0022): base ∪ overlay policy, gateway, autoStart
-      # units. Their per-VM options must not exist yet.
+      # Later commits (ADR-0022): the gateway/model-alias policy options and
+      # autoStart units. Their per-VM options must not exist yet.
       deferred = [
-        "policy"
         "gateway"
         "autoStart"
       ];
@@ -81,8 +90,12 @@ let
         "packages"
         "extraConfig"
       ];
-      # The provider surface this commit renders (ADR-0022).
+      # The base-policy surface this commit renders (ADR-0022).
       commit2 = [
+        "policy"
+      ];
+      # The provider surface this commit renders (ADR-0022).
+      commit3 = [
         "api"
         "auth"
         "baseUrl"
@@ -92,11 +105,15 @@ let
     [
       {
         assertion = builtins.all (o: !builtins.elem o vmOptionNames) deferred;
-        message = "sodabox.vms.<name> exposes a deferred option — base policy/gateway/autoStart are later commits (ADR-0022): ${toString vmOptionNames}";
+        message = "sodabox.vms.<name> exposes a deferred option — gateway/autoStart are later commits (ADR-0022): ${toString vmOptionNames}";
       }
       {
         assertion = builtins.all (o: builtins.elem o vmOptionNames) commit1;
         message = "sodabox.vms.<name> lost a commit-1 option: ${toString vmOptionNames}";
+      }
+      {
+        assertion = builtins.all (o: builtins.elem o vmOptionNames) commit2;
+        message = "sodabox.vms.<name> lost its policy option: ${toString vmOptionNames}";
       }
       {
         assertion = moduleEval.options.sodabox ? providers;
@@ -104,9 +121,9 @@ let
       }
       {
         assertion =
-          builtins.all (o: builtins.elem o providerOptionNames) commit2
-          && builtins.all (o: builtins.elem o commit2) providerOptionNames;
-        message = "sodabox.providers.<name> must expose exactly ${toString commit2}: ${toString providerOptionNames}";
+          builtins.all (o: builtins.elem o providerOptionNames) commit3
+          && builtins.all (o: builtins.elem o commit3) providerOptionNames;
+        message = "sodabox.providers.<name> must expose exactly ${toString commit3}: ${toString providerOptionNames}";
       }
     ];
 
@@ -184,10 +201,155 @@ let
       ok = builtins.tryEval eval.config.environment.etc."sodabox/providers/${bad.name}.toml".source;
     }
   ) badProviders;
-  badAssertions = map (bad: {
-    assertion = !bad.ok.success;
-    message = "sodabox.providers.${bad.name} must fail the rebuild (${bad.why})";
-  }) badRenders;
+
+  # Policies that must fail evaluation, each with the error it must fail
+  # with — the same rules `Rule::validate`, `BlocklistEntry::validate` and
+  # the allowlist parsers apply (crates/common/src/policy.rs, allowlist.rs),
+  # checked at rebuild so a bad host config never reaches a first
+  # connection. Same tryEval-on-the-rendered-file pattern as the providers.
+  badPolicies = [
+    {
+      why = "looks like a URL, not a hostname";
+      rules = [
+        {
+          kind = "domain";
+          name = "https://x.example";
+        }
+      ];
+    }
+    {
+      why = "malformed label";
+      rules = [
+        {
+          kind = "domain";
+          name = "a..b";
+        }
+      ];
+    }
+    {
+      why = "bad IP";
+      rules = [
+        {
+          kind = "ip";
+          cidr = "999.1.1.1";
+        }
+      ];
+    }
+    {
+      why = "prefix /40 too large";
+      rules = [
+        {
+          kind = "ip";
+          cidr = "10.0.0.0/40";
+        }
+      ];
+    }
+    {
+      why = "two :: compressions";
+      rules = [
+        {
+          kind = "ip";
+          cidr = "1::2::3";
+        }
+      ];
+    }
+    {
+      why = "inverted port range";
+      rules = [
+        {
+          kind = "ip";
+          cidr = "1.2.3.4";
+          ports = "500-100";
+        }
+      ];
+    }
+    {
+      why = "unknown proto";
+      rules = [
+        {
+          kind = "ip";
+          cidr = "1.2.3.4";
+          proto = "sctp";
+        }
+      ];
+    }
+    {
+      why = "empty port list";
+      rules = [
+        {
+          kind = "ip";
+          cidr = "1.2.3.4";
+          ports = "  ";
+        }
+      ];
+    }
+    {
+      why = "unknown service";
+      rules = [
+        {
+          kind = "service";
+          name = "ollama";
+        }
+      ];
+    }
+    {
+      why = "kind 'domain' takes no cidr";
+      rules = [
+        {
+          kind = "domain";
+          name = "a.example";
+          cidr = "1.2.3.4";
+        }
+      ];
+    }
+    {
+      why = "kind 'ip' requires cidr";
+      rules = [ { kind = "ip"; } ];
+    }
+    {
+      why = "a blocklist entry's domain is a URL";
+      rules = [ ];
+      blocklist = [
+        {
+          kind = "domain";
+          name = "https://x.example";
+        }
+      ];
+    }
+  ];
+  badPolicyRenders = map (
+    bad:
+    let
+      eval = import "${nixpkgs}/nixos/lib/eval-config.nix" {
+        system = pkgs.stdenv.hostPlatform.system;
+        modules = [
+          module
+          {
+            sodabox.vms.bad = {
+              user = "alice";
+              policy = {
+                inherit (bad) rules;
+                blocklist = bad.blocklist or [ ];
+              };
+            };
+          }
+        ];
+      };
+    in
+    {
+      inherit (bad) why;
+      ok = builtins.tryEval eval.config.environment.etc."sodabox/vms/bad/policy.toml".source;
+    }
+  ) badPolicies;
+  badAssertions =
+    (map (bad: {
+      assertion = !bad.ok.success;
+      message = "sodabox.providers.${bad.name} must fail the rebuild (${bad.why})";
+    }) badRenders)
+    ++ (map (bad: {
+      assertion = !bad.ok.success;
+      message = "sodabox.vms.bad.policy must fail the rebuild (${bad.why})";
+    }) badPolicyRenders);
 in
 {
   name = "sodabox-module-render";
@@ -209,6 +371,45 @@ in
           packages = [ pkgs.hello ];
           extraConfig = {
             programs.git.enable = true;
+          };
+          # The full policy surface: one rule of every kind, both blocklist
+          # kinds (ADR-0006/0021).
+          policy = {
+            rules = [
+              {
+                kind = "ip";
+                cidr = "10.0.2.99";
+                ports = "8099";
+                proto = "tcp";
+              }
+              {
+                kind = "domain";
+                name = "api.anthropic.com";
+                scope = "exact";
+                ports = "443";
+                proto = "tcp";
+              }
+              {
+                kind = "resolve";
+                name = "example.org";
+              }
+              {
+                kind = "service";
+                name = "inference";
+              }
+            ];
+            blocklist = [
+              {
+                kind = "ip";
+                cidr = "10.0.2.99";
+                ports = "8098";
+              }
+              {
+                kind = "domain";
+                name = "telemetry.example";
+                scope = "subdomains";
+              }
+            ];
           };
         };
         # Everything but the required user is default.
@@ -276,16 +477,19 @@ in
                 "/etc/sodabox/vms/agent/guest",
                 "/etc/sodabox/vms/agent/guest/configuration.nix",
                 "/etc/sodabox/vms/agent/guest/nixpkgs",
+                "/etc/sodabox/vms/agent/policy.toml",
                 "/etc/sodabox/vms/beta",
                 "/etc/sodabox/vms/beta/definition.toml",
                 "/etc/sodabox/vms/beta/guest",
                 "/etc/sodabox/vms/beta/guest/configuration.nix",
                 "/etc/sodabox/vms/beta/guest/nixpkgs",
+                "/etc/sodabox/vms/beta/policy.toml",
                 "/etc/sodabox/vms/gamma",
                 "/etc/sodabox/vms/gamma/definition.toml",
                 "/etc/sodabox/vms/gamma/guest",
                 "/etc/sodabox/vms/gamma/guest/configuration.nix",
                 "/etc/sodabox/vms/gamma/guest/nixpkgs",
+                "/etc/sodabox/vms/gamma/policy.toml",
             ]) + "\n"
             assert listing == expected, listing
 
@@ -365,6 +569,67 @@ in
             assert machine.succeed(
                 "cat /etc/sodabox/providers/local.toml") == expected_local
 
+        def check_policy(text, body):
+            """Assert a rendered policy.toml: the provenance header and the
+            body byte-exactly, the content-derived version as a number
+            (its value is the hash of the body — pinned as a shape, not a
+            constant)."""
+            head, sep, rest = text.partition("version = ")
+            assert sep, text
+            assert head.startswith(
+                "# sodabox egress policy for a VM declared in the host config"), text
+            assert head.endswith("to a running VM.\n"), text
+            version_line, nl, body_text = rest.partition("\n")
+            assert nl and version_line.isdigit(), text
+            assert int(version_line) < 2**32, text
+            assert body_text == body, body_text
+
+        with subtest("policy.toml is byte-compatible with VmPolicy"):
+            # The Rust side of the same contract:
+            # crates/common/src/policy.rs, parses_the_module_rendered_shape.
+            # `kind` comes first (serde's internally-tagged layout), fields
+            # follow in declaration order, `None`s are omitted, and a
+            # `resolve`/`service` rule carries only what its kind takes.
+            expected_body = (
+                '\n[[rules]]\n'
+                'kind = "ip"\n'
+                'cidr = "10.0.2.99"\n'
+                'ports = "8099"\n'
+                'proto = "tcp"\n'
+                '\n[[rules]]\n'
+                'kind = "domain"\n'
+                'name = "api.anthropic.com"\n'
+                'scope = "exact"\n'
+                'ports = "443"\n'
+                'proto = "tcp"\n'
+                '\n[[rules]]\n'
+                'kind = "resolve"\n'
+                'name = "example.org"\n'
+                'scope = "subdomains"\n'
+                '\n[[rules]]\n'
+                'kind = "service"\n'
+                'name = "inference"\n'
+                '\n[[blocklist]]\n'
+                'kind = "ip"\n'
+                'cidr = "10.0.2.99"\n'
+                'ports = "8098"\n'
+                '\n[[blocklist]]\n'
+                'kind = "domain"\n'
+                'name = "telemetry.example"\n'
+                'scope = "subdomains"\n'
+            )
+            check_policy(
+                machine.succeed("cat /etc/sodabox/vms/agent/policy.toml"),
+                expected_body,
+            )
+            # A VM with no policy renders a declared deny-by-default — the
+            # header and a version, nothing else, and no missing-file case
+            # for the CLI to handle.
+            check_policy(
+                machine.succeed("cat /etc/sodabox/vms/beta/policy.toml"),
+                "",
+            )
+
         with subtest("the guest configuration is generated from the definition"):
             conf = machine.succeed("cat /etc/sodabox/vms/agent/guest/configuration.nix")
             assert conf.startswith(
@@ -391,7 +656,7 @@ in
             # /etc/<path> → /etc/static/<path> → the store (NixOS's classic
             # indirection), so resolve the whole chain.
             for vm in ["agent", "beta", "gamma"]:
-                for f in ["definition.toml", "guest/configuration.nix"]:
+                for f in ["definition.toml", "policy.toml", "guest/configuration.nix"]:
                     target = machine.succeed(
                         "readlink -f /etc/sodabox/vms/{}/{}".format(vm, f)).strip()
                     assert target.startswith("/nix/store/"), (vm, f, target)

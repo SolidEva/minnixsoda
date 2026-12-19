@@ -1662,6 +1662,10 @@ async fn fetch_policy(vm: &str) -> Option<VmPolicy> {
 /// the file isn't necessarily live (a failed push, a hand edit), and approving a
 /// request against one the supervisor lacks would be refused by the proxy.
 async fn apply_allow(vm: &str, target: &AllowTarget) -> anyhow::Result<(VmPolicy, String)> {
+    // Approving *is* a rule, and a declared VM's policy is the host
+    // config's (ADR-0022): there is no runtime-editable file to add it to,
+    // so the approval is refused rather than recorded-but-ignored.
+    crate::refuse_declared_policy_edit(vm)?;
     let _lock = PolicyFile::lock(vm)?;
     let mut file = PolicyFile::load(vm).map_err(|e| anyhow::anyhow!("reading policy: {e}"))?;
     let (added, summary) = match target {
@@ -1736,6 +1740,7 @@ fn save_bumped(vm: &str, file: &mut PolicyFile) -> anyhow::Result<VmPolicy> {
 /// still pushes, like [`apply_allow`]. A row that expired in the meantime still
 /// records: the decision was about the destination, not that one attempt.
 async fn apply_block(vm: &str, entry: &BlocklistEntry) -> anyhow::Result<(VmPolicy, String)> {
+    crate::refuse_declared_policy_edit(vm)?;
     let _lock = PolicyFile::lock(vm)?;
     let mut file = PolicyFile::load(vm).map_err(|e| anyhow::anyhow!("reading policy: {e}"))?;
     let added = file.add_blocklist(entry).map_err(|e| anyhow::anyhow!(e))?;
@@ -1751,6 +1756,7 @@ async fn apply_block(vm: &str, entry: &BlocklistEntry) -> anyhow::Result<(VmPoli
 
 /// Remove `entries` from the blocklist and push the policy live.
 async fn apply_unblock(vm: &str, entries: &[BlocklistEntry]) -> anyhow::Result<(VmPolicy, String)> {
+    crate::refuse_declared_policy_edit(vm)?;
     let _lock = PolicyFile::lock(vm)?;
     let mut file = PolicyFile::load(vm).map_err(|e| anyhow::anyhow!("reading policy: {e}"))?;
     let removed = file
@@ -1791,6 +1797,7 @@ async fn push_policy(vm: &str, policy: &VmPolicy) -> anyhow::Result<()> {
 /// (so the panel refreshes without a round trip) and a human summary. A `spec`
 /// that matches nothing short-circuits with no version bump.
 async fn apply_revoke(vm: &str, spec: &str) -> anyhow::Result<(VmPolicy, String)> {
+    crate::refuse_declared_policy_edit(vm)?;
     let _lock = PolicyFile::lock(vm)?;
     let mut file = PolicyFile::load(vm).map_err(|e| anyhow::anyhow!("reading policy: {e}"))?;
     let removed = file.remove_matching(spec).map_err(|e| anyhow::anyhow!(e))?;
@@ -1923,6 +1930,7 @@ async fn apply_metering(
     alias: &str,
     mode: QuotaMode,
 ) -> anyhow::Result<(VmPolicy, String)> {
+    crate::refuse_declared_policy_edit(vm)?;
     let _lock = PolicyFile::lock(vm)?;
     let mut file = PolicyFile::load(vm).map_err(|e| anyhow::anyhow!("reading policy: {e}"))?;
     file.set_quota_mode(Some(alias), mode)

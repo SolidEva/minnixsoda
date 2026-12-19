@@ -298,9 +298,25 @@ impl Default for Limits {
 }
 
 impl VmPolicy {
-    /// Load `<data-dir>/<vm>/policy.toml`. A missing file is deny-by-default (an
-    /// empty policy), so a freshly-created VM with no rules still starts.
+    /// The policy `vm` runs and enforces with (ADR-0022): for a VM declared
+    /// in the host config, the definition's `policy.toml`
+    /// ([`VmDefinition::policy_path`]) is the **whole** policy — for now the
+    /// data-dir file is not consulted at all, and the runtime editing verbs
+    /// are refused with a pointer at the host config — while a user VM's own
+    /// data-dir file remains its whole policy, as before. A broken definition
+    /// or base is a loud error, never a silent deny-by-default.
     pub fn load(vm: &str) -> std::io::Result<VmPolicy> {
+        match crate::definition::VmDefinition::declared(vm) {
+            Ok(Some(_)) => Self::load_base(vm),
+            Ok(None) => Self::load_user(vm),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// A user VM's policy: `<data-dir>/<vm>/policy.toml`. A missing file is
+    /// deny-by-default (an empty policy), so a freshly-created VM with no
+    /// rules still starts.
+    fn load_user(vm: &str) -> std::io::Result<VmPolicy> {
         let path = paths::data_dir(vm).join("policy.toml");
         match std::fs::read_to_string(&path) {
             Ok(text) => toml::from_str(&text)
@@ -308,6 +324,32 @@ impl VmPolicy {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(VmPolicy::default()),
             Err(e) => Err(e),
         }
+    }
+
+    /// A declared VM's base policy: the definition's rendered `policy.toml`.
+    /// The module renders one for every declared VM (an unset `policy` is a
+    /// declared deny-by-default), so a missing one means the definitions
+    /// root did not come from the current module — a broken render, not an
+    /// empty policy.
+    fn load_base(vm: &str) -> std::io::Result<VmPolicy> {
+        let path = crate::definition::VmDefinition::policy_path(vm);
+        let text = std::fs::read_to_string(&path).map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                format!(
+                    "{}: missing — the current host module renders one for every \
+                     declared VM; re-render the definitions root",
+                    path.display()
+                ),
+            ),
+            _ => e,
+        })?;
+        toml::from_str(&text).map_err(|e| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!("{}: {e}", path.display()),
+            )
+        })
     }
 
     /// Add a static IP/CIDR allow rule. `cidr` and `ports` are
@@ -1543,5 +1585,145 @@ initial_quota = 1000
         let mut f = PolicyFile::parse(GATEWAY_POLICY).unwrap();
         assert_eq!(f.remove_matching("inference"), Ok(1));
         assert!(!f.policy().unwrap().allows_service("inference"));
+    }
+
+    /// Scratch base for the [`VmPolicy::load`] tier tests: `<base>/defs/` is
+    /// pointed at with `SODABOX_SYSTEM_DIR`, `<base>/data/` with
+    /// `XDG_DATA_HOME`. Callers must hold [`crate::paths::ENV_LOCK`] — the
+    /// guards mutate process-global env.
+    fn load_fixture(tag: &str) -> std::path::PathBuf {
+        let base =
+            std::env::temp_dir().join(format!("sodabox-policy-{tag}-{}", std::process::id()));
+        let _ = crate::paths::remove_dir_quiet(&base);
+        std::fs::create_dir_all(base.join("defs/vms/agent")).unwrap();
+        std::fs::create_dir_all(base.join("data/sodabox/agent")).unwrap();
+        base
+    }
+
+    /// A valid `definition.toml` for `agent` under the fixture's defs root.
+    const AGENT_DEFINITION: &str = "\
+name = \"agent\"\nuser = \"alice\"\ncpus = 1\nmem = \"2048M\"\ndisk = \"8G\"\npersist = \"full\"\n";
+    /// The rendered base: one narrow rule.
+    const BASE_POLICY: &str = "version = 7\n[[rules]]\nkind = \"ip\"\ncidr = \"10.0.2.99\"\n";
+    /// The data-dir poison: allows everything — if the loader consulted it,
+    /// the tier tests below would see its /0 rule (ADR-0022, for now).
+    const POISON_POLICY: &str = "version = 1\n[[rules]]\nkind = \"ip\"\ncidr = \"0.0.0.0/0\"\n";
+
+    #[test]
+    fn a_declared_vms_policy_comes_from_the_definition_only() {
+        let _guard = crate::paths::ENV_LOCK.lock().unwrap();
+        let base = load_fixture("declared");
+        let _data = crate::paths::DataHomeGuard::set(&base.join("data"));
+        let _sys = crate::paths::SystemDirGuard::set(&base.join("defs"));
+        std::fs::write(
+            base.join("defs/vms/agent/definition.toml"),
+            AGENT_DEFINITION,
+        )
+        .unwrap();
+        std::fs::write(base.join("defs/vms/agent/policy.toml"), BASE_POLICY).unwrap();
+        std::fs::write(base.join("data/sodabox/agent/policy.toml"), POISON_POLICY).unwrap();
+
+        // The base is the whole policy: the data-dir poison is not read…
+        let p = VmPolicy::load("agent").unwrap();
+        assert_eq!(p.version, 7);
+        assert_eq!(p.rules.len(), 1);
+        assert_eq!(p.rules[0].target(), "10.0.2.99");
+        // …and there is no fallback to it when the base is missing: a
+        // declared VM without its rendered policy is a broken render.
+        std::fs::remove_file(base.join("defs/vms/agent/policy.toml")).unwrap();
+        let err = VmPolicy::load("agent").unwrap_err();
+        assert!(err.to_string().contains("missing"), "{err}");
+        let _ = crate::paths::remove_dir_quiet(&base);
+    }
+
+    #[test]
+    fn a_user_vms_policy_comes_from_the_data_dir_only() {
+        let _guard = crate::paths::ENV_LOCK.lock().unwrap();
+        let base = load_fixture("user-vm");
+        let _data = crate::paths::DataHomeGuard::set(&base.join("data"));
+        let _sys = crate::paths::SystemDirGuard::set(&base.join("defs"));
+        // No definition.toml, so the name is not declared — and a stray
+        // base-looking file under the defs root must not be read either.
+        std::fs::write(base.join("defs/vms/agent/policy.toml"), BASE_POLICY).unwrap();
+        std::fs::write(base.join("data/sodabox/agent/policy.toml"), POISON_POLICY).unwrap();
+
+        let p = VmPolicy::load("agent").unwrap();
+        assert_eq!(p.version, 1);
+        assert_eq!(p.rules[0].target(), "0.0.0.0/0");
+        // A missing data-dir file stays deny-by-default, as before.
+        std::fs::remove_file(base.join("data/sodabox/agent/policy.toml")).unwrap();
+        let p = VmPolicy::load("agent").unwrap();
+        assert_eq!(p.version, 0);
+        assert!(p.rules.is_empty());
+        let _ = crate::paths::remove_dir_quiet(&base);
+    }
+
+    /// The byte shape the NixOS module renders (ADR-0022): the provenance
+    /// comment header, a content-derived `version`, `[[rules]]` tables with
+    /// `kind` first in serde's internally-tagged layout, then `[[blocklist]]`.
+    /// The module pins the same bytes from its side (nix/tests/
+    /// module-render.nix); serde's shapes are what make any drift a load
+    /// error.
+    #[test]
+    fn parses_the_module_rendered_shape() {
+        let text = "# provenance comment\nversion = 42\n\
+                    \n[[rules]]\nkind = \"ip\"\ncidr = \"10.0.2.99\"\nports = \"8099\"\nproto = \"tcp\"\n\
+                    \n[[rules]]\nkind = \"domain\"\nname = \"api.anthropic.com\"\nscope = \"exact\"\nports = \"443\"\n\
+                    \n[[rules]]\nkind = \"resolve\"\nname = \"example.org\"\nscope = \"subdomains\"\n\
+                    \n[[rules]]\nkind = \"service\"\nname = \"inference\"\n\
+                    \n[[blocklist]]\nkind = \"ip\"\ncidr = \"10.0.2.99\"\nports = \"8098\"\n\
+                    \n[[blocklist]]\nkind = \"domain\"\nname = \"telemetry.example\"\nscope = \"subdomains\"\n";
+        let p: VmPolicy = toml::from_str(text).unwrap();
+        assert_eq!(p.version, 42);
+        assert_eq!(p.rules.len(), 4);
+        assert_eq!(p.blocklist.len(), 2);
+        assert!(matches!(p.rules[0], Rule::Ip { .. }));
+        assert!(matches!(
+            p.rules[1],
+            Rule::Domain {
+                scope: DomainScope::Exact,
+                ..
+            }
+        ));
+        assert!(matches!(p.rules[2], Rule::Resolve { .. }));
+        assert!(matches!(p.rules[3], Rule::Service { .. }));
+        assert!(matches!(p.blocklist[0], BlocklistEntry::Ip { .. }));
+        assert!(matches!(p.blocklist[1], BlocklistEntry::Domain { .. }));
+        // What the module omits parses back to the defaults: gateway off,
+        // no models, the default ephemeral-set limits.
+        assert!(p.gateway.is_none() && p.models.is_empty());
+        assert_eq!(
+            p.limits.max_ephemeral_entries,
+            Limits::default().max_ephemeral_entries
+        );
+        // And the whole thing compiles the way a load will.
+        crate::allowlist::Allowlist::from_policy(&p).unwrap();
+        crate::blocklist::Blocklist::from_policy(&p).unwrap();
+    }
+
+    #[test]
+    fn a_broken_base_or_definition_is_a_loud_error() {
+        let _guard = crate::paths::ENV_LOCK.lock().unwrap();
+        let base = load_fixture("broken");
+        let _data = crate::paths::DataHomeGuard::set(&base.join("data"));
+        let _sys = crate::paths::SystemDirGuard::set(&base.join("defs"));
+        std::fs::write(
+            base.join("defs/vms/agent/definition.toml"),
+            AGENT_DEFINITION,
+        )
+        .unwrap();
+        std::fs::write(base.join("data/sodabox/agent/policy.toml"), POISON_POLICY).unwrap();
+
+        // An unparseable base must not become a silent deny-all: the error
+        // names the file.
+        std::fs::write(base.join("defs/vms/agent/policy.toml"), "not toml at all\n").unwrap();
+        let err = VmPolicy::load("agent").unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+        assert!(err.to_string().contains("policy.toml"), "{err}");
+        // A definition that exists but does not load is an error too, never
+        // a quiet user VM.
+        std::fs::write(base.join("defs/vms/agent/definition.toml"), "# broken\n").unwrap();
+        assert!(VmPolicy::load("agent").is_err());
+        let _ = crate::paths::remove_dir_quiet(&base);
     }
 }

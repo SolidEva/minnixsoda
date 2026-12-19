@@ -403,28 +403,9 @@ api = \"openai\"\nbase_url = \"https://vector.example/v1\"\n\n[auth]\nheader = \
         base
     }
 
-    /// Point `SODABOX_SYSTEM_DIR` at `dir` until dropped. Only take while
-    /// holding [`crate::paths::ENV_LOCK`].
-    struct SystemDirGuard(Option<std::ffi::OsString>);
-
-    impl SystemDirGuard {
-        fn set(dir: &Path) -> SystemDirGuard {
-            let guard = SystemDirGuard(std::env::var_os("SODABOX_SYSTEM_DIR"));
-            std::env::set_var("SODABOX_SYSTEM_DIR", dir);
-            guard
-        }
-    }
-
-    impl Drop for SystemDirGuard {
-        fn drop(&mut self) {
-            match self.0.take() {
-                Some(v) => std::env::set_var("SODABOX_SYSTEM_DIR", v),
-                None => std::env::remove_var("SODABOX_SYSTEM_DIR"),
-            }
-        }
-    }
-
-    /// A valid `definition.toml` for `agent` under the fixture's defs root.
+    /// A valid `definition.toml` for `agent` under the fixture's defs root
+    /// (the hoisted [`crate::paths::SystemDirGuard`] points the defs root at
+    /// the fixture).
     const DEFINITION: &str = "\
 name = \"agent\"\nuser = \"alice\"\ncpus = 1\nmem = \"2048M\"\ndisk = \"8G\"\npersist = \"full\"\n";
 
@@ -436,7 +417,7 @@ name = \"agent\"\nuser = \"alice\"\ncpus = 1\nmem = \"2048M\"\ndisk = \"8G\"\npe
         let _guard = crate::paths::ENV_LOCK.lock().unwrap();
         let base = fixture("declared");
         let _env = crate::paths::ConfigHomeGuard::set(&base.join("config"));
-        let _sys = SystemDirGuard::set(&base.join("defs"));
+        let _sys = crate::paths::SystemDirGuard::set(&base.join("defs"));
         std::fs::write(base.join("defs/vms/agent/definition.toml"), DEFINITION).unwrap();
         std::fs::create_dir_all(base.join("defs/providers")).unwrap();
         std::fs::write(base.join("defs/providers/p.toml"), HOST_FILE).unwrap();
@@ -458,7 +439,7 @@ name = \"agent\"\nuser = \"alice\"\ncpus = 1\nmem = \"2048M\"\ndisk = \"8G\"\npe
         let _guard = crate::paths::ENV_LOCK.lock().unwrap();
         let base = fixture("user-vm");
         let _env = crate::paths::ConfigHomeGuard::set(&base.join("config"));
-        let _sys = SystemDirGuard::set(&base.join("defs"));
+        let _sys = crate::paths::SystemDirGuard::set(&base.join("defs"));
         // No definition: the name is not declared, the user's dir is the
         // whole world — and a same-named host file must not win or fill.
         std::fs::create_dir_all(base.join("defs/providers")).unwrap();
@@ -478,7 +459,7 @@ name = \"agent\"\nuser = \"alice\"\ncpus = 1\nmem = \"2048M\"\ndisk = \"8G\"\npe
         let _guard = crate::paths::ENV_LOCK.lock().unwrap();
         let base = fixture("broken");
         let _env = crate::paths::ConfigHomeGuard::set(&base.join("config"));
-        let _sys = SystemDirGuard::set(&base.join("defs"));
+        let _sys = crate::paths::SystemDirGuard::set(&base.join("defs"));
         std::fs::write(base.join("defs/vms/agent/definition.toml"), "# broken\n").unwrap();
         std::fs::write(base.join("config/sodabox/providers/p.toml"), USER_FILE).unwrap();
 
@@ -495,7 +476,7 @@ name = \"agent\"\nuser = \"alice\"\ncpus = 1\nmem = \"2048M\"\ndisk = \"8G\"\npe
         let _guard = crate::paths::ENV_LOCK.lock().unwrap();
         let base = fixture("resolve");
         let _env = crate::paths::ConfigHomeGuard::set(&base.join("config"));
-        let _sys = SystemDirGuard::set(&base.join("defs"));
+        let _sys = crate::paths::SystemDirGuard::set(&base.join("defs"));
         std::fs::create_dir_all(base.join("defs/providers")).unwrap();
         std::fs::write(base.join("defs/providers/p.toml"), HOST_FILE).unwrap();
         std::fs::write(base.join("config/sodabox/providers/p.toml"), USER_FILE).unwrap();
@@ -527,7 +508,7 @@ name = \"agent\"\nuser = \"alice\"\ncpus = 1\nmem = \"2048M\"\ndisk = \"8G\"\npe
         let _guard = crate::paths::ENV_LOCK.lock().unwrap();
         let base = fixture("list");
         let _env = crate::paths::ConfigHomeGuard::set(&base.join("config"));
-        let _sys = SystemDirGuard::set(&base.join("defs"));
+        let _sys = crate::paths::SystemDirGuard::set(&base.join("defs"));
         let host = base.join("defs/providers");
         let user = base.join("config/sodabox/providers");
         std::fs::create_dir_all(&host).unwrap();

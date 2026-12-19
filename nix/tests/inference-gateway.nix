@@ -9,14 +9,19 @@
 # quota ledger, that a used-up quota is refused, that unlimited use is
 # unmetered, and that revoking access hides the gateway again.
 #
-# It also pins the provider resolution rules (ADR-0022): the host declares
-# providers through the NixOS module, the user's own dir holds same-named
-# poison files pointing at a dead port, and a second, *declared* VM (`gwd`)
-# runs beside the user VM (`gw`). Which dir a VM's gateway actually reads is
-# therefore observable: the user VM must keep working off its own files
-# (every subtest below runs with the host's same-named `ollama` poison in
-# place), the declared VM must serve off the host's file, and a provider that
-# exists only in the user's dir must be missing for it.
+# It also pins the host-level provider rules (ADR-0022): the host
+# declares a same-named poison `ollama` through the NixOS module (a dead
+# port), the user's dir holds the real one, and `soda provider ls` marks
+# the collision host-wins — while the user VM keeps serving off its own
+# file, which every subtest below proves with the poison in place.
+#
+# The gateway-side half of the declared-VM resolution rules — a declared
+# VM serving off the host's provider file while ignoring a same-named user
+# poison — is deferred until the `gateway`/`models` policy options land
+# (ADR-0022 later commit): a declared VM's policy is the read-only base
+# alone for now, so its gateway is structurally off and the runtime verbs
+# that would configure it are refused. The resolution tiers themselves
+# are unit-tested in crates/common/src/provider.rs meanwhile.
 #
 # Like persist-modes, the sodabox guest is prebuilt here (the test VM has no
 # network) and handed to sodabox through its SODABOX_NIX_BUILD seam. Needs
@@ -64,21 +69,13 @@ let
     base_url = "http://127.0.0.1:11434/v1"
     auth = { command = ["echo", "host-side-key"] }
   '';
-  # A user-dir poison file for the declared VM: same name as the host's
-  # `ollama-host`, but a dead port — if `gwd`'s gateway read the user's
-  # dir, its alias would dial this and fail.
-  ollamaHostPoison = pkgs.writeText "ollama-host.toml" ''
-    description = "poison: a user file a declared VM must not read"
-    api = "ollama"
-    base_url = "http://127.0.0.1:1"
-  '';
 in
 {
   name = "sodabox-inference-gateway";
 
   nodes.machine = {
     virtualisation = {
-      memorySize = 8192;
+      memorySize = 6144;
       cores = 4;
       diskSize = 4096;
     };
@@ -89,34 +86,14 @@ in
 
     imports = [ (import ../nixos-module.nix) ];
 
-    # Host-declared providers (ADR-0022), rendered under /etc/sodabox.
-    # `ollama` is a poison for the user VM — if `gw` resolved the host's
-    # file instead of its own, its aliases would dial a dead port — and
-    # `ollama-host` is the declared VM's real provider, shadowed in the
-    # user's dir by a same-named poison file.
-    sodabox.providers = {
-      ollama = {
-        description = "poison: the host's same-named shadow of the user's ollama";
-        api = "ollama";
-        baseUrl = "http://127.0.0.1:1";
-      };
-      ollama-host = {
-        description = "Ollama on the test VM, native API (host-declared)";
-        api = "ollama";
-        baseUrl = "http://127.0.0.1:11434";
-      };
-    };
-
-    # The declared VM (ADR-0022): resolves its providers from the host
-    # config only — never from alice's own dir, which holds the poison
-    # files above.
-    sodabox.vms.gwd = {
-      user = "alice";
-      cpus = 1;
-      mem = "1024M";
-      disk = "1G";
-      homeDisk = "256M";
-      persist = "full";
+    # A host-declared provider (ADR-0022): a same-named poison for the
+    # user's real `ollama` — if `gw` resolved the host's file instead of
+    # its own, its aliases would dial a dead port and every subtest below
+    # would fail. `soda provider ls` must show the collision host-wins.
+    sodabox.providers.ollama = {
+      description = "poison: the host's same-named shadow of the user's ollama";
+      api = "ollama";
+      baseUrl = "http://127.0.0.1:1";
     };
 
     services.ollama.enable = true;
@@ -157,21 +134,20 @@ in
     D = f"/home/alice/.local/share/sodabox/{VM}"
     URL = "http://inference.sodabox.internal"
 
-    def sb(args, vm=VM):
-        return machine.succeed(f"sb {args} --vm {vm}")
+    def sb(args):
+        return machine.succeed(f"sb {args} --vm {VM}")
 
-    def guest(cmd, vm=VM):
-        return machine.succeed(f"sb ssh {vm} -- {shlex.quote(cmd)}")
+    def guest(cmd):
+        return machine.succeed(f"sb ssh {VM} -- {shlex.quote(cmd)}")
 
-    def request(path, body, stream=False, vm=VM):
+    def request(path, body, stream=False):
         """POST `body` from inside the guest; returns (status, response text)."""
         payload = shlex.quote(json.dumps(body))
         out = guest(
             f"curl -sS -m 600 -o /tmp/resp -w '%{{http_code}}'"
             " -H 'content-type: application/json'"
             " -H 'authorization: Bearer guest-placeholder'"
-            f" -d {payload} {URL}{path}; echo; cat /tmp/resp",
-            vm=vm,
+            f" -d {payload} {URL}{path}; echo; cat /tmp/resp"
         )
         status, _, text = out.partition("\n")
         return int(status), text
@@ -209,7 +185,6 @@ in
         for name, src in [
             ("ollama", "${ollamaProvider}"),
             ("ollama-openai", "${ollamaOpenaiProvider}"),
-            ("ollama-host", "${ollamaHostPoison}"),
         ]:
             machine.succeed(
                 f"runuser -u alice -- install -D -m 0644 {src}"
@@ -306,57 +281,16 @@ in
 
     machine.succeed(f"sb stop {VM}")
 
-    with subtest("a declared VM resolves providers from the host config only"):
-        # `gwd` is declared through the module (ADR-0022); its providers come
-        # from /etc/sodabox/providers/ and, for now, from nowhere else: the
-        # user's same-named `ollama-host` poison (a dead port) must not be
-        # read, and the user-only `ollama-openai` must be missing for it.
-        # Every subtest above already proved the other side — the user VM
-        # kept working off its own `ollama` despite the host's same-named
-        # poison.
-        machine.succeed("sb start gwd --net >/tmp/start.log 2>&1")
-        machine.wait_until_succeeds("sb ssh gwd -- true", timeout=900)
-
-        # The host's file resolves without a warning; the user-only name
-        # warns with the host-config hint, not a path under /etc (which is
-        # read-only — “add a file there” would be a lie).
-        out = machine.succeed(
-            "sb model add qwen ollama-host/qwen3:0.6b --vm gwd --initial-quota 100k")
-        assert "warning" not in out, out
-        out = machine.succeed("sb model add qwen-oa ollama-openai/qwen3:0.6b --vm gwd 2>&1")
-        assert "no provider 'ollama-openai' declared in the host config" in out, out
-        sb("gateway enable", vm="gwd")
-        sb("allow service inference", vm="gwd")
-
-        # The alias serves off the host's provider file: the user's
-        # same-named poison points at a dead port, so a served request is
-        # the proof of which file was read.
-        body = chat("qwen") | {"stream": False, "think": False, "options": {"num_predict": 8}}
-        status, text = request("/api/chat", body, vm="gwd")
-        assert status == 200, text
-        r = json.loads(text)
-        assert r["done"] and r["eval_count"] > 0, r
-
-        # A provider that exists only in the user's dir is missing for the
-        # declared VM — no fallback (ADR-0022, for now).
-        status, text = request("/api/chat", chat("qwen-oa"), vm="gwd")
-        assert status == 500, (status, text)
-        assert "no provider 'ollama-openai'" in text, text
-
     with subtest("provider ls marks provenance, the host winning collisions"):
         listing = machine.succeed("sb provider ls")
         rows = {l.split()[0]: l.split() for l in listing.splitlines()}
         # The host's `ollama` poison wins the collision with the user's
-        # real file — host-level commands see both, host first.
+        # real file — host-level commands see both, host first — while
+        # every subtest above proved the user VM kept reading its own.
         assert rows["ollama"][1] == "host", listing
         assert "127.0.0.1:1" in rows["ollama"][3], listing
-        # The declared VM's provider is the host's real one.
-        assert rows["ollama-host"][1] == "host", listing
-        assert "11434" in rows["ollama-host"][3], listing
         # The user-only provider is listed too, marked user.
         assert rows["ollama-openai"][1] == "user", listing
         assert "11434" in rows["ollama-openai"][3], listing
-
-    machine.succeed("sb stop gwd")
   '';
 }

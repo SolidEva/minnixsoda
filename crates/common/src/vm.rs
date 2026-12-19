@@ -328,6 +328,19 @@ impl VmMeta {
                 let meta = Self::from_definition(def, ssh_port, created);
                 meta.save_in(root)?;
                 Self::provision_kept_disks_in(def, root)?;
+                // The first start of an adopted user VM is the one moment its
+                // old hand-built policy stops mattering (ADR-0022, for now):
+                // say so instead of leaving a dead file to be mistaken for
+                // the policy in force.
+                let stale_policy = root.join(&def.name).join("policy.toml");
+                if stale_policy.is_file() {
+                    println!(
+                        "note: {} exists but is not consulted for '{}' — a declared \
+                         VM's policy comes from the host config (ADR-0022)",
+                        stale_policy.display(),
+                        def.name
+                    );
+                }
                 Ok(meta)
             }
             Ok(mut meta) => {

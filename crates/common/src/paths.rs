@@ -279,6 +279,29 @@ pub(crate) static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// set before. Only take while holding [`ENV_LOCK`].
 #[cfg(test)]
 pub(crate) struct ConfigHomeGuard(Option<std::ffi::OsString>);
+/// Point `SODABOX_SYSTEM_DIR` (the definitions root, ADR-0022) at `dir`
+/// until dropped. Only take while holding [`ENV_LOCK`].
+#[cfg(test)]
+pub(crate) struct SystemDirGuard(Option<std::ffi::OsString>);
+
+#[cfg(test)]
+impl SystemDirGuard {
+    pub(crate) fn set(dir: &Path) -> SystemDirGuard {
+        let guard = SystemDirGuard(std::env::var_os("SODABOX_SYSTEM_DIR"));
+        std::env::set_var("SODABOX_SYSTEM_DIR", dir);
+        guard
+    }
+}
+
+#[cfg(test)]
+impl Drop for SystemDirGuard {
+    fn drop(&mut self) {
+        match self.0.take() {
+            Some(v) => std::env::set_var("SODABOX_SYSTEM_DIR", v),
+            None => std::env::remove_var("SODABOX_SYSTEM_DIR"),
+        }
+    }
+}
 
 #[cfg(test)]
 impl ConfigHomeGuard {
@@ -286,6 +309,30 @@ impl ConfigHomeGuard {
         let guard = ConfigHomeGuard(std::env::var_os("XDG_CONFIG_HOME"));
         std::env::set_var("XDG_CONFIG_HOME", config);
         guard
+    }
+}
+
+/// Point `XDG_DATA_HOME` at `data` until dropped, restoring whatever was set
+/// before. Only take while holding [`ENV_LOCK`].
+#[cfg(test)]
+pub(crate) struct DataHomeGuard(Option<std::ffi::OsString>);
+
+#[cfg(test)]
+impl DataHomeGuard {
+    pub(crate) fn set(data: &Path) -> DataHomeGuard {
+        let guard = DataHomeGuard(std::env::var_os("XDG_DATA_HOME"));
+        std::env::set_var("XDG_DATA_HOME", data);
+        guard
+    }
+}
+
+#[cfg(test)]
+impl Drop for DataHomeGuard {
+    fn drop(&mut self) {
+        match self.0.take() {
+            Some(v) => std::env::set_var("XDG_DATA_HOME", v),
+            None => std::env::remove_var("XDG_DATA_HOME"),
+        }
     }
 }
 

@@ -13,6 +13,12 @@
 #
 #   definition.toml          the VM's shape, byte-compatible with the CLI's
 #                            file contract (crates/common/src/definition.rs)
+#   policy.toml              the base egress policy (ADR-0006), byte-compatible
+#                            with VmPolicy (crates/common/src/policy.rs) — the
+#                            whole policy of a declared VM for now: the runtime
+#                            editing verbs are refused with a pointer here,
+#                            and `soda policy push` applies a new base to a
+#                            running VM
 #   guest/configuration.nix  generated from `packages` + `extraConfig`, with
 #                            the hostname derived from the VM name
 #   guest/nixpkgs            a symlink to the pinned nixpkgs source
@@ -21,14 +27,14 @@
 #                            sodabox.providers.<name>, byte-compatible with
 #                            ProviderSpec (crates/common/src/provider.rs)
 #
-# Providers are rendered because the CLI reads them (ADR-0022 commit 2): a
-# VM declared here resolves its model aliases' providers from
-# /etc/sodabox/providers/ — and, for now, from nowhere else — while user VMs
-# keep using only their own dir; `soda provider ls` marks which is which.
-# No `policy.toml` yet: nothing reads a base policy, and rendering one that
-# nothing consumes would be silent drift — the thing the ADR exists to
-# prevent. Base ∪ overlay policy and `autoStart` units are later commits, so
-# their options deliberately do not exist yet; adding them later is
+# Providers and policy are rendered because the CLI reads them (ADR-0022
+# commits 2 and 3): a VM declared here resolves its model aliases' providers
+# from /etc/sodabox/providers/ — and, for now, from nowhere else — and its
+# policy from the rendered policy.toml alone, while user VMs keep using only
+# their own dirs, exactly as before; `soda provider ls` marks which is which,
+# and `soda policy show` prints a declared VM's base with its provenance.
+# `gateway`/`models` policy options and `autoStart` units are later commits,
+# so their options deliberately do not exist yet; adding them later is
 # non-breaking.
 #
 # Import it from a flake:
@@ -197,6 +203,310 @@ let
   # RFC 9110 token characters, the bytes a header name may have
   # (`is_header_name_byte`).
   isHeaderNameByte = c: builtins.match "[A-Za-z0-9!#$%&'*+.^_`|~-]" c != null;
+
+  ###### Policy validation — the same rules the CLI applies (ADR-0006/0022) ######
+  #
+  # A policy is machine-rendered host config, so a rule the allowlist would
+  # refuse to compile must fail the *rebuild* with a pointer at the option —
+  # not the first connection it governs. The functions below mirror
+  # `Rule::validate`, `BlocklistEntry::validate` and the parsers they use
+  # (crates/common/src/policy.rs, allowlist.rs); their error messages keep
+  # those files' wording.
+
+  # `validate_domain`: control characters, then the name without its optional
+  # `*.` prefix is a plausible hostname — not a URL, no whitespace, no
+  # malformed labels — and within 253 bytes.
+  validateDomain =
+    opt: name:
+    let
+      err = msg: "sodabox.${opt}: ${msg}";
+      n = if lib.hasPrefix "*." name then lib.removePrefix "*." name else name;
+    in
+    lib.throwIf (builtins.match ".*[[:cntrl:]].*" name != null)
+      (err "invalid domain '${name}': contains control characters")
+      (
+        lib.throwIf (n == "" || builtins.stringLength n > 253)
+          (err "invalid domain '${name}': empty or too long")
+          (
+            lib.throwIf (lib.hasInfix "://" n || lib.hasInfix "/" n)
+              (err "invalid domain '${name}': looks like a URL, not a hostname")
+              (
+                lib.throwIf (builtins.match ".*[[:space:]].*" n != null)
+                  (err "invalid domain '${name}': contains whitespace")
+                  (
+                    lib.throwIf (
+                      lib.hasPrefix "." n || lib.hasSuffix "." n || lib.hasInfix ".." n
+                    ) (err "invalid domain '${name}': malformed label") name
+                  )
+              )
+          )
+      );
+
+  # An IPv4 octet as `std::net` parses it: 0–255, no leading zeros.
+  ipv4Octet = "(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])";
+  isIpv4 = s: builtins.match "(${ipv4Octet}\\.){3}${ipv4Octet}" s != null;
+
+  # An IPv6 address as `std::net` parses it: colon-separated hex groups
+  # with one optional `::` compression, optionally ending in an IPv4 dotted
+  # quad (which stands for the last two groups, and is only valid at the
+  # very end). No compression: exactly 8 groups; with one: at most 7 — the
+  # compression expands to fill the rest.
+  isIpv6 =
+    s:
+    let
+      # `builtins.split` interleaves the non-matching parts with the matches,
+      # so one `::` is three elements, two are five.
+      m = builtins.split "::" s;
+      occurrences = (builtins.length m - 1) / 2;
+      # The group count of one colon-separated side, or null if malformed:
+      # no empty groups (a stray single `:` shows up as one), each a hex
+      # group, except that the last may be an IPv4 quad standing for two.
+      sideGroups =
+        allowQuad: side:
+        let
+          gs = lib.splitString ":" side;
+          lastG = lib.last gs;
+          quad = allowQuad && builtins.match ".*\\..*" lastG != null;
+          ok =
+            builtins.all (g: g != "") gs
+            && builtins.all (g: builtins.match "[0-9A-Fa-f]{1,4}" g != null) (
+              if quad then lib.take (builtins.length gs - 1) gs else gs
+            )
+            && (!quad || isIpv4 lastG);
+        in
+        if side == "" then
+          0
+        else if ok then
+          builtins.length gs + (if quad then 1 else 0)
+        else
+          null;
+    in
+    if occurrences == 0 then
+      sideGroups true s == 8
+    else if occurrences == 1 then
+      let
+        left = sideGroups false (builtins.head m);
+        right = sideGroups true (builtins.elemAt m 2);
+      in
+      left != null && right != null && left + right <= 7
+    else
+      false;
+
+  # `allowlist::IpCidr::parse`: an address or address/prefix, the prefix
+  # within the family's width (32 for IPv4, 128 for IPv6).
+  validateCidr =
+    opt: cidr:
+    let
+      err = msg: "sodabox.${opt}: ${msg}";
+      parts = lib.splitString "/" cidr;
+      addr = builtins.head parts;
+      prefixText = if builtins.length parts == 2 then builtins.elemAt parts 1 else null;
+      prefix = if prefixText == null then null else toInt10 prefixText;
+      isV4 = isIpv4 addr;
+      isV6 = isIpv6 addr;
+    in
+    lib.throwIf (builtins.length parts > 2) (err "bad CIDR '${cidr}'") (
+      lib.throwIf (!isV4 && !isV6) (err "bad IP '${addr}'") (
+        lib.throwIf (
+          prefix != null && prefix > (if isV4 then 32 else 128)
+        ) (err "prefix /${toString prefix} too large for ${addr}") cidr
+      )
+    );
+
+  # `policy::SERVICES` (crates/common/src/policy.rs): the services sodabox
+  # itself offers the guest. A `service` rule may only name one of these.
+  services = [ "inference" ];
+
+  # A run of decimal digits to an int, the way Rust's integer parsers read
+  # them (leading zeros included — `"024"` is 24, unlike a JSON number).
+  hexDigit =
+    c:
+    {
+      "0" = 0;
+      "1" = 1;
+      "2" = 2;
+      "3" = 3;
+      "4" = 4;
+      "5" = 5;
+      "6" = 6;
+      "7" = 7;
+      "8" = 8;
+      "9" = 9;
+      "a" = 10;
+      "b" = 11;
+      "c" = 12;
+      "d" = 13;
+      "e" = 14;
+      "f" = 15;
+    }
+    .${c};
+
+  toInt10 =
+    s:
+    lib.throwIf (builtins.match "[0-9]+" s == null) "not a number: '${s}'" (
+      lib.foldl' (acc: c: acc * 10 + hexDigit c) 0 (lib.stringToCharacters s)
+    );
+
+  # `allowlist::PortSpec::parse`: a comma-separated list of ports and lo-hi
+  # ranges, each within u16, lo ≤ hi. An empty or whitespace-only list means
+  # "any port", which nobody means by it — rejected here the way
+  # `BlocklistEntry::validate` rejects it.
+  validatePorts =
+    opt: ports:
+    let
+      err = msg: "sodabox.${opt}: ${msg}";
+      checkPart =
+        part:
+        let
+          m = builtins.match "([0-9]+)(-([0-9]+))?" part;
+        in
+        if m == null then
+          throw (err "bad port '${part}'")
+        else
+          let
+            lo = toInt10 (builtins.head m);
+            hi = if builtins.elemAt m 2 == null then lo else toInt10 (builtins.elemAt m 2);
+          in
+          lib.throwIf (lo > 65535 || hi > 65535) (err "bad port '${part}'") (
+            lib.throwIf (lo > hi) (err "inverted port range '${part}'") true
+          );
+      parts = map (p: lib.strings.trim p) (lib.splitString "," ports);
+      # Forces every part's check, so a bad one throws with its own message.
+      _ = builtins.all checkPart parts;
+    in
+    lib.throwIf (lib.strings.trim ports == "") (err "empty port list") (builtins.seq _ ports);
+
+  # `allowlist::Proto::parse`: tcp or udp, case-insensitively.
+  validateProto =
+    opt: proto:
+    lib.throwIf (
+      !builtins.elem (lib.toLower proto) [
+        "tcp"
+        "udp"
+      ]
+    ) ("sodabox.${opt}: unknown proto '${lib.toLower proto}'") proto;
+
+  # One `[[rules]]` entry: the kind picks which fields the variant carries,
+  # so a field the kind does not take is rejected — serde would drop it
+  # silently — and a missing one is named, exactly like `Rule::validate`
+  # judges the compiled form.
+  validateRule =
+    opt: rule:
+    let
+      err = msg: "sodabox.${opt}: ${msg}";
+      # serde's shape per kind: which fields the variant takes.
+      takes =
+        {
+          ip = {
+            cidr = true;
+            name = false;
+            scope = false;
+            ports = true;
+            proto = true;
+          };
+          domain = {
+            cidr = false;
+            name = true;
+            scope = true;
+            ports = true;
+            proto = true;
+          };
+          resolve = {
+            cidr = false;
+            name = true;
+            scope = true;
+            ports = false;
+            proto = false;
+          };
+          service = {
+            cidr = false;
+            name = true;
+            scope = false;
+            ports = false;
+            proto = false;
+          };
+        }
+        .${rule.kind};
+      fields = builtins.attrNames takes;
+      # `scope` has a default, so only a non-default value counts as set.
+      isSet = f: rule.${f} != null && !(f == "scope" && rule.${f} == "subdomains");
+      forbidden = lib.filter (f: !takes.${f} && isSet f) fields;
+      # Which of the carried fields must be present: the target itself.
+      required = lib.filter (f: rule.${f} == null) (
+        {
+          ip = [ "cidr" ];
+          domain = [ "name" ];
+          resolve = [ "name" ];
+          service = [ "name" ];
+        }
+        .${rule.kind}
+      );
+      content =
+        if rule.kind == "ip" then
+          validateCidr "${opt}.cidr" rule.cidr
+          + (if rule.ports != null then validatePorts "${opt}.ports" rule.ports else "")
+          + (if rule.proto != null then validateProto "${opt}.proto" rule.proto else "")
+        else if rule.kind == "domain" then
+          validateDomain "${opt}.name" rule.name
+          + (if rule.ports != null then validatePorts "${opt}.ports" rule.ports else "")
+          + (if rule.proto != null then validateProto "${opt}.proto" rule.proto else "")
+        else if rule.kind == "resolve" then
+          validateDomain "${opt}.name" rule.name
+        else
+          lib.throwIf (!builtins.elem rule.name services)
+            (err "unknown service '${rule.name}' (known: ${lib.strings.concatStringsSep ", " services})")
+            rule.name;
+    in
+    lib.throwIf (forbidden != [ ]) (err "kind '${rule.kind}' takes no ${toString forbidden}") (
+      lib.throwIf (required != [ ]) (err "kind '${rule.kind}' requires ${toString required}") (
+        builtins.seq content rule
+      )
+    );
+
+  # One `[[blocklist]]` entry, judged like `BlocklistEntry::validate`.
+  validateBlocklistEntry =
+    opt: entry:
+    let
+      err = msg: "sodabox.${opt}: ${msg}";
+      takes =
+        {
+          ip = {
+            cidr = true;
+            name = false;
+            scope = false;
+            ports = true;
+            proto = true;
+          };
+          domain = {
+            cidr = false;
+            name = true;
+            scope = true;
+            ports = true;
+            proto = true;
+          };
+        }
+        .${entry.kind};
+      fields = builtins.attrNames takes;
+      isSet = f: entry.${f} != null && !(f == "scope" && entry.${f} == "exact");
+      forbidden = lib.filter (f: !takes.${f} && isSet f) fields;
+      required = lib.filter (f: entry.${f} == null) (
+        if entry.kind == "ip" then [ "cidr" ] else [ "name" ]
+      );
+      content =
+        if entry.kind == "ip" then
+          validateCidr "${opt}.cidr" entry.cidr
+          + (if entry.ports != null then validatePorts "${opt}.ports" entry.ports else "")
+          + (if entry.proto != null then validateProto "${opt}.proto" entry.proto else "")
+        else
+          validateDomain "${opt}.name" entry.name
+          + (if entry.ports != null then validatePorts "${opt}.ports" entry.ports else "")
+          + (if entry.proto != null then validateProto "${opt}.proto" entry.proto else "");
+    in
+    lib.throwIf (forbidden != [ ]) (err "kind '${entry.kind}' takes no ${toString forbidden}") (
+      lib.throwIf (required != [ ]) (err "kind '${entry.kind}' requires ${toString required}") (
+        builtins.seq content entry
+      )
+    );
 
   ###### Rendering ######
 
@@ -407,6 +717,9 @@ let
       "sodabox/vms/${name}/definition.toml".source = pkgs.writeText "sodabox-definition-${name}.toml" (
         renderDefinition name vm
       );
+      "sodabox/vms/${name}/policy.toml".source = pkgs.writeText "sodabox-policy-${name}.toml" (
+        renderPolicy name vm
+      );
       "sodabox/vms/${name}/guest/configuration.nix".source =
         pkgs.writeText "sodabox-guest-config-${name}.nix" (renderGuestConfig name vm);
       "sodabox/vms/${name}/guest/nixpkgs".source = pin;
@@ -446,9 +759,95 @@ let
       }
     );
 
-  # The per-VM option surface — the resources + guest subset only (ADR-0022
-  # commit 1). policy/gateway/providers/autoStart are later commits; they
-  # are absent on purpose so that adding them is non-breaking.
+  # The base's `version`: derived from the rendered rules, not a counter.
+  # The supervisor does not order versions — what needs identifying is
+  # content: after a switch, `soda policy show` reports a running VM's
+  # version differing from its definition's until `policy push` applies
+  # the new base. 28 bits of sha256, well inside u32.
+  policyVersion =
+    body: lib.fromHexString (builtins.substring 0 7 (builtins.hashString "sha256" body));
+
+  # One `[[rules]]` table: `kind` first (serde's internally-tagged layout),
+  # then the variant's fields in declaration order, `None`s omitted.
+  renderRule =
+    rule:
+    let
+      line = k: v: "${k} = ${v}\n";
+      opt = k: lib.optionalString (rule.${k} != null) (line k (tomlString rule.${k}));
+    in
+    "\n[[rules]]\n"
+    + line "kind" (tomlString rule.kind)
+    + (
+      if rule.kind == "ip" then
+        line "cidr" (tomlString rule.cidr) + opt "ports" + opt "proto"
+      else if rule.kind == "domain" then
+        line "name" (tomlString rule.name)
+        + line "scope" (tomlString rule.scope)
+        + opt "ports"
+        + opt "proto"
+      else if rule.kind == "resolve" then
+        line "name" (tomlString rule.name) + line "scope" (tomlString rule.scope)
+      else
+        line "name" (tomlString rule.name)
+    );
+
+  # One `[[blocklist]]` table, same layout. A domain entry's scope defaults
+  # to `exact` — unlike a rule — so it is always rendered.
+  renderBlocklistEntry =
+    entry:
+    let
+      line = k: v: "${k} = ${v}\n";
+      opt = k: lib.optionalString (entry.${k} != null) (line k (tomlString entry.${k}));
+    in
+    "\n[[blocklist]]\n"
+    + line "kind" (tomlString entry.kind)
+    + (
+      if entry.kind == "ip" then
+        line "cidr" (tomlString entry.cidr) + opt "ports" + opt "proto"
+      else
+        line "name" (tomlString entry.name)
+        + line "scope" (tomlString entry.scope)
+        + opt "ports"
+        + opt "proto"
+    );
+
+  # `<definitions root>/vms/<name>/policy.toml` — the base policy
+  # (ADR-0006/0022), byte-compatible with `VmPolicy`'s serde shape
+  # (crates/common/src/policy.rs): `version`, then one `[[rules]]` table per
+  # rule and one `[[blocklist]]` table per entry. Rendered for every
+  # declared VM — an unset `policy` is a declared deny-by-default, not a
+  # missing file — with a header saying where it comes from, the same
+  # provenance convention `PolicyFile` writes for profile merges
+  # (ADR-0015). Read-only like everything under the definitions root: the
+  # runtime editing verbs are refused for a declared VM, `nixos-rebuild
+  # switch` swaps this file, and `soda policy push` applies it to a
+  # running VM.
+  renderPolicy =
+    name: vm:
+    let
+      opt = "vms.${name}.policy";
+      # Validated first: rendering from these forces every rule's check,
+      # so a bad rule fails the rebuild, not the first connection.
+      rules = map (validateRule "${opt}.rules") vm.policy.rules;
+      blocklist = map (validateBlocklistEntry "${opt}.blocklist") vm.policy.blocklist;
+      body = lib.concatMapStrings renderRule rules + lib.concatMapStrings renderBlocklistEntry blocklist;
+    in
+    builtins.seq (policyVersion body) (
+      ''
+        # sodabox egress policy for a VM declared in the host config (ADR-0022),
+        # rendered from sodabox.vms.${name}.policy — deny-by-default (ADR-0006).
+        # Read-only: a symlink into the host's store. Runtime policy edits
+        # are not available for declared VMs yet; `nixos-rebuild switch`
+        # swaps this file, and `soda policy push --vm ${name}` applies it
+        # to a running VM.
+      ''
+      + "version = ${toString (policyVersion body)}\n"
+      + body
+    );
+
+  # The per-VM option surface — the resources + guest subset (commit 1)
+  # plus the base policy (ADR-0022). gateway/autoStart are later commits;
+  # they are absent on purpose so that adding them is non-breaking.
   vmOptions = {
     options = {
       user = lib.mkOption {
@@ -535,6 +934,158 @@ let
           numbers, booleans, derivations) — a lambda cannot be rendered
           into a file. The module owns networking.hostName (from the VM
           name) and environment.systemPackages (the packages option).
+        '';
+      };
+
+      policy = lib.mkOption {
+        type = lib.types.submodule policyOptions;
+        default = { };
+        description = ''
+          The VM's egress policy (ADR-0006), rendered read-only as the
+          base `policy.toml` next to the definition (ADR-0022) — the whole
+          policy of a declared VM for now: the runtime editing verbs
+          (`soda allow`, `policy edit`, TUI approvals, …) are refused with
+          a pointer here, and user VMs keep their own editable
+          `policy.toml`, unchanged. An empty policy is a declared
+          deny-by-default, not a missing file.
+        '';
+      };
+    };
+  };
+
+  # One `[[rules]]` entry (ADR-0006). The `kind` picks which fields the
+  # rule carries, mirroring the CLI's rule vocabulary exactly; a field the
+  # kind does not take fails the rebuild rather than being dropped.
+  ruleOptions = {
+    options = {
+      kind = lib.mkOption {
+        type = lib.types.enum [
+          "ip"
+          "domain"
+          "resolve"
+          "service"
+        ];
+        description = ''
+          `ip` permits a static address/CIDR; `domain` also permits the
+          name's resolution and its resolved IPs (ADR-0005); `resolve`
+          permits the resolution alone (ADR-0021); `service` grants access
+          to a service sodabox itself offers the guest (`inference`).
+        '';
+      };
+
+      cidr = lib.mkOption {
+        type = lib.types.nullOr lib.types.str;
+        default = null;
+        description = "For `kind = \"ip\"`: the IPv4/IPv6 address or CIDR to permit.";
+      };
+
+      name = lib.mkOption {
+        type = lib.types.nullOr lib.types.str;
+        default = null;
+        description = ''
+          For `kind = \"domain\"`/`\"resolve\"`: the hostname. For
+          `kind = \"service\"`: the service name (`inference`).
+        '';
+      };
+
+      scope = lib.mkOption {
+        type = lib.types.enum [
+          "subdomains"
+          "exact"
+          "wildcard"
+        ];
+        default = "subdomains";
+        description = "For `domain`/`resolve` rules: how much of the name's subtree the rule covers.";
+      };
+
+      ports = lib.mkOption {
+        type = lib.types.nullOr lib.types.str;
+        default = null;
+        description = ''
+          Optional port list in the CLI's vocabulary, e.g. `"443"` or
+          `"8000-9000"`; unset means every port.
+        '';
+      };
+
+      proto = lib.mkOption {
+        type = lib.types.nullOr lib.types.str;
+        default = null;
+        description = "Optional protocol, `tcp` or `udp`; unset means both.";
+      };
+    };
+  };
+
+  # One `[[blocklist]]` entry (ADR-0021): what never gets asked about —
+  # an entry only answers a request no rule covers, so an allow rule wins
+  # over it. A domain entry's scope defaults to `exact`, unlike a rule's.
+  blocklistEntryOptions = {
+    options = {
+      kind = lib.mkOption {
+        type = lib.types.enum [
+          "ip"
+          "domain"
+        ];
+        description = "Match requests to a static address/CIDR (`ip`) or to a domain name (`domain`).";
+      };
+
+      cidr = lib.mkOption {
+        type = lib.types.nullOr lib.types.str;
+        default = null;
+        description = "For `kind = \"ip\"`: the IPv4/IPv6 address or CIDR to refuse.";
+      };
+
+      name = lib.mkOption {
+        type = lib.types.nullOr lib.types.str;
+        default = null;
+        description = "For `kind = \"domain\"`: the hostname to refuse.";
+      };
+
+      scope = lib.mkOption {
+        type = lib.types.enum [
+          "exact"
+          "subdomains"
+          "wildcard"
+        ];
+        default = "exact";
+        description = "For `kind = \"domain\"`: how much of the name's subtree to refuse.";
+      };
+
+      ports = lib.mkOption {
+        type = lib.types.nullOr lib.types.str;
+        default = null;
+        description = "Optional port list, as for a rule.";
+      };
+
+      proto = lib.mkOption {
+        type = lib.types.nullOr lib.types.str;
+        default = null;
+        description = "Optional protocol, `tcp` or `udp`.";
+      };
+    };
+  };
+
+  # The per-VM policy option (ADR-0006/0022): the allowlist and the
+  # blocklist, in the same vocabulary `soda allow`/`block` write. The
+  # gateway and its model aliases stay a later commit.
+  policyOptions = {
+    options = {
+      rules = lib.mkOption {
+        type = lib.types.listOf (lib.types.submodule ruleOptions);
+        default = [ ];
+        description = ''
+          The allowlist (ADR-0006): what the guest may reach. Validated
+          with the same parsers the proxy compiles rules with, so a rule
+          the proxy would refuse fails the rebuild.
+        '';
+      };
+
+      blocklist = lib.mkOption {
+        type = lib.types.listOf (lib.types.submodule blocklistEntryOptions);
+        default = [ ];
+        description = ''
+          The blocklist (ADR-0021): what is refused without asking. An
+          entry only answers a request no rule covers, so an allow rule
+          wins over it.
         '';
       };
     };

@@ -42,6 +42,12 @@ allowed from the start, and a **persistent allowlist rule** is added — or
 VM's **blocklist**, so it isn't asked again. A blocklist entry refuses instantly;
 holding is only for the undecided case.
 
+*Amended 2026-12-19 ([ADR-0022](0022-declarative-vms-nixos-module.md)).* A VM
+declared in the host config has no runtime-editable policy: approve and deny
+are refused there with a pointer at `sodabox.vms.<name>.policy` (approving
+*is* a rule, and there is no file to write that anything reads) until the
+base ∪ overlay merge lands.
+
 ## Details
 
 ### Semantics per protocol
