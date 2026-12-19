@@ -1667,26 +1667,42 @@ name = \"agent\"\nuser = \"alice\"\ncpus = 1\nmem = \"2048M\"\ndisk = \"8G\"\npe
     #[test]
     fn parses_the_module_rendered_gateway_shape() {
         // The gateway half of the module's render (ADR-0022):
-        // `[gateway]` between the rules and the blocklist — `VmPolicy`'s
-        // field order — with `quota` written only when it is "unlimited",
-        // mirroring `GatewayConfig`'s skip_serializing_if. An off gateway
-        // renders no table at all (parses_the_module_rendered_shape).
+        // `[gateway]` and the `[[models]]` alias table between the rules
+        // and the blocklist — `VmPolicy`'s field order — with `quota`
+        // written only when it is "unlimited" and `initial_quota`/per-alias
+        // `quota` only when set, mirroring the skip_serializing_if's. An
+        // off gateway renders no table at all
+        // (parses_the_module_rendered_shape).
         let text = "version = 42\n\
                     \n[[rules]]\nkind = \"service\"\nname = \"inference\"\n\
-                    \n[gateway]\nenabled = true\nquota = \"unlimited\"\n";
+                    \n[gateway]\nenabled = true\nquota = \"unlimited\"\n\
+                    \n[[models]]\nalias = \"big\"\nprovider = \"mistral\"\nmodel = \"mistral-large-latest\"\ninitial_quota = 1000000\n\
+                    \n[[models]]\nalias = \"raw\"\nprovider = \"local\"\nmodel = \"llama3.2\"\nquota = \"unlimited\"\n";
         let p: VmPolicy = toml::from_str(text).unwrap();
         let g = p.gateway.as_ref().expect("gateway");
         assert!(g.enabled);
         assert_eq!(g.quota, QuotaMode::Unlimited);
         assert!(p.allows_service("inference"));
-        // The default quota renders nothing: absent parses back to limited.
+        assert_eq!(p.models.len(), 2);
+        assert_eq!(p.models[0].alias, "big");
+        assert_eq!(p.models[0].initial_quota, Some(1_000_000));
+        assert_eq!(p.models[0].quota, None);
+        assert_eq!(p.models[1].quota, Some(QuotaMode::Unlimited));
+        // The VM-wide unlimited unmeters every alias, per-alias or not.
+        assert!(!p.is_metered("big"));
+        assert!(!p.is_metered("raw"));
+        // The defaults render nothing: absent parses back to limited —
+        // and a limited VM meters an alias with no per-alias override.
         let p: VmPolicy = toml::from_str(
-            "version = 1\n\n[[rules]]\nkind = \"service\"\nname = \"inference\"\n\n[gateway]\nenabled = true\n",
+            "version = 1\n\n[[rules]]\nkind = \"service\"\nname = \"inference\"\n\
+             \n[gateway]\nenabled = true\n\
+             \n[[models]]\nalias = \"big\"\nprovider = \"mistral\"\nmodel = \"m\"\n",
         )
         .unwrap();
         let g = p.gateway.as_ref().expect("gateway");
         assert!(g.enabled);
         assert_eq!(g.quota, QuotaMode::Limited);
+        assert!(p.is_metered("big"));
     }
 
     #[test]

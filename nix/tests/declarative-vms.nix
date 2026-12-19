@@ -169,10 +169,13 @@ in
     };
 
     # A second declared VM with its gateway on (ADR-0020/0022): the
-    # `[gateway]` half of the base policy, proven end to end below — the
-    # guest reaches it, there are no aliases to serve yet (models is a
-    # later commit), and the runtime gateway/model verbs are refused.
-    # Same stand-in guest and sizes as agent's.
+    # `[gateway]` half of the base policy plus a declared alias, proven
+    # end to end below — the guest reaches the gateway, the alias
+    # resolves the host-declared provider (its credential refusal quotes
+    # the env var only that file names — the proof of which file was
+    # read), the runtime gateway/model verbs are refused, and the one
+    # surviving runtime verb, `quota grant`, writes the ledger. Same
+    # stand-in guest and sizes as agent's.
     sodabox.vms.gwd = vmConfig // {
       policy.rules = [
         {
@@ -180,7 +183,16 @@ in
           name = "inference";
         }
       ];
-      gateway.enable = true;
+      gateway = {
+        enable = true;
+        models = [
+          {
+            alias = "ex";
+            provider = "example";
+            model = "example-model";
+          }
+        ];
+      };
     };
 
     # A host-declared provider (ADR-0022): the bytes are module-render's;
@@ -461,26 +473,58 @@ in
 
     with subtest("a declared VM's gateway comes from the host config"):
         # gwd's base switches the gateway on with the service rule; the
-        # guest reaches it and gets its greeting — with no aliases yet
-        # (models is a later commit), an unknown model is the gateway's
-        # own refusal, never a dial-out. The runtime verbs stay refused:
-        # the base owns the settings (ADR-0022).
+        # guest reaches it and gets its greeting. Its alias is declared
+        # with it: the listing shows the row resolved through the
+        # host-declared provider, and a request for the alias is refused
+        # quoting the credential env var only that host-declared file
+        # names — the proof of which file was read. A name without an
+        # alias is refused without touching any provider. The runtime
+        # verbs stay refused — the base owns the settings — while
+        # `quota grant`, the one verb that writes state rather than
+        # policy, still works (ADR-0022).
         pol = machine.succeed("cat /etc/sodabox/vms/gwd/policy.toml")
         assert "[gateway]" in pol and "enabled = true" in pol, pol
+        assert '[[models]]' in pol and 'alias = "ex"' in pol, pol
         machine.succeed("sb start gwd --net >/tmp/start-gwd.log 2>&1")
         machine.wait_until_succeeds("sb ssh gwd -- true", timeout=900)
         out = guest_vm("gwd", f"curl -sS -m 20 {GW_URL}/")
         assert "sodabox inference gateway" in out, out
         listing = machine.succeed("sb model ls --vm gwd")
-        assert "'gwd' has no model aliases" in listing, listing
-        assert "soda model add" not in listing, listing
+        assert "-> example/example-model" in listing, listing
+        assert "(openai, limited)" in listing, listing
+        # A fresh alias is metered and starts at zero: the request is
+        # refused with the grant hint — the one runtime verb that still
+        # works for a declared VM, since the ledger is state, not policy
+        # (ADR-0022). Granting unblocks the request, which then dies at
+        # the credential: the refusal quotes the env var only the
+        # host-declared provider file names — the proof of which file
+        # was read (the provider's own API route, since the gateway does
+        # not translate between API shapes).
+        status, text = gw_request(
+            "gwd", "/v1/chat/completions", {"model": "ex", "messages": []}
+        )
+        assert status == 429, (status, text)
+        assert "token quota for 'ex' on VM 'gwd' is used up" in text, text
+        assert "soda quota grant ex <tokens> --vm gwd" in text, text
+        out = machine.succeed("sb quota grant ex 5k --vm gwd")
+        assert "granted 5000 tokens to 'ex' on 'gwd'" in out, out
+        status, text = gw_request(
+            "gwd", "/v1/chat/completions", {"model": "ex", "messages": []}
+        )
+        assert status == 500, (status, text)
+        assert "provider 'example': environment variable EXAMPLE_KEY is not set" in text, text
         status, text = gw_request("gwd", "/api/chat", {"model": "nope", "messages": []})
         assert status == 404, (status, text)
         assert "no such alias" in text, text
+        shown = machine.succeed("sb quota show --vm gwd")
+        assert "gateway: enabled, guest access: granted" in shown, shown
+        assert "ex" in shown and "5000" in shown, shown
         out = machine.fail("sb gateway disable --vm gwd 2>&1")
         assert "is declared in the host config" in out, out
         assert "sodabox.vms.gwd.policy" in out, out
         out = machine.fail("sb model add nope example/nope --vm gwd 2>&1")
+        assert "is declared in the host config" in out, out
+        out = machine.fail("sb quota unlimited ex --vm gwd 2>&1")
         assert "is declared in the host config" in out, out
         machine.succeed("sb stop gwd")
         machine.wait_until_succeeds(

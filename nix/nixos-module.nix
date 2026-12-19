@@ -29,14 +29,15 @@
 #                            ProviderSpec (crates/common/src/provider.rs)
 #
 # Providers, policy and the gateway are rendered because the CLI reads
-# them (ADR-0022 commits 2–4): a VM declared here resolves its model
+# them (ADR-0022 commits 2–5): a VM declared here resolves its model
 # aliases' providers from /etc/sodabox/providers/ — and, for now, from
-# nowhere else — and its policy from the rendered policy.toml alone,
-# while user VMs keep using only their own dirs, exactly as before;
-# `soda provider ls` marks which is which, and `soda policy show` prints
-# a declared VM's base with its provenance. `gateway.models` (the alias
-# table) and `autoStart` units are later commits, so their options
-# deliberately do not exist yet; adding them later is non-breaking.
+# nowhere else — and its policy from the rendered policy.toml alone
+# (including `[gateway]` and the `[[models]]` alias table), while user
+# VMs keep using only their own dirs, exactly as before; `soda provider
+# ls` marks which is which, and `soda policy show` prints a declared
+# VM's base with its provenance. `autoStart` units are a later commit,
+# so their options deliberately do not exist yet; adding them later is
+# non-breaking.
 #
 # Import it from a flake:
 #   inputs.sodabox.url = "github:mguentner/sodabox";
@@ -705,7 +706,7 @@ let
   # tree of symlinks into the store, so a definition is read-only by
   # construction and a switch swaps it atomically.
   renderVm =
-    name: vm:
+    name: vm: providerNames:
     let
       # The pinned nixpkgs source: a path, a store-path string, or a flake
       # input (its outPath) — `toString` handles the first two. Its context
@@ -719,7 +720,7 @@ let
         renderDefinition name vm
       );
       "sodabox/vms/${name}/policy.toml".source = pkgs.writeText "sodabox-policy-${name}.toml" (
-        renderPolicy name vm
+        renderPolicy name vm providerNames
       );
       "sodabox/vms/${name}/guest/configuration.nix".source =
         pkgs.writeText "sodabox-guest-config-${name}.nix" (renderGuestConfig name vm);
@@ -841,6 +842,75 @@ let
           )
       );
 
+  # The `[[models]]` tables — the alias table (ADR-0020), after
+  # `[gateway]` in `VmPolicy`'s field order. Validated with the same rules
+  # the gateway applies at load (`ModelAlias::validate` +
+  # `VmPolicy::validate_models`, crates/common/src/policy.rs — messages
+  # keep that file's wording), plus the two the module owns: the table
+  # needs the gateway on, and every `provider` must be declared in
+  # sodabox.providers — a declared VM resolves providers from the host
+  # config only (ADR-0022), so a user-only name would fail every request.
+  # `initial_quota` and `quota` mirror ModelAlias's skip_serializing_if:
+  # only set values are written.
+  renderModels =
+    opt: gateway: providerNames:
+    let
+      err = msg: throw "sodabox.${opt}: ${msg}";
+      # `validate_alias`: 1–128 bytes, no whitespace. POSIX ERE classes —
+      # `builtins.match` is not ECMAScript, `\S` is a hard error there.
+      # Exotic Unicode whitespace slips past [:space:] and still fails the
+      # gateway's own check at start, loudly.
+      aliasOk = alias: builtins.match "^[^[:space:]]+$" alias != null;
+      providerOk = name: builtins.match "^[a-z0-9][a-z0-9_-]*$" name != null;
+      # Control characters, the way `validate_alias` refuses them —
+      # [:cntrl:] is 0x00–0x1f and 0x7f, Rust's ASCII `is_control` set.
+      hasControl = s: builtins.match "[[:cntrl:]]" s != null;
+      checkModel =
+        m:
+        lib.throwIf (m.alias == "" || builtins.stringLength m.alias > 128)
+          (err "invalid model alias '${m.alias}': must be 1–128 bytes")
+          (
+            lib.throwIf (!aliasOk m.alias || hasControl m.alias)
+              (err "invalid model alias '${m.alias}': no whitespace or control characters")
+              (
+                lib.throwIf (!providerOk m.provider || builtins.stringLength m.provider > 64)
+                  (err "model '${m.alias}': provider: invalid profile name '${m.provider}': use lowercase letters, digits, '-' and '_'")
+                  (
+                    lib.throwIf (m.model == "" || hasControl m.model)
+                      (err "model '${m.alias}': invalid upstream model name")
+                      (
+                        lib.throwIf (!builtins.elem m.provider providerNames)
+                          (err "model '${m.alias}': no provider '${m.provider}' declared — add sodabox.providers.${m.provider}; a declared VM resolves providers from the host config only")
+                          (
+                            lib.throwIf (m.quota == "limited")
+                              (err "model '${m.alias}': quota = \"limited\" is the default — per-alias quota can only turn metering off; drop it or use \"unlimited\"")
+                              m
+                          )
+                      )
+                  )
+              )
+          );
+      checked = map checkModel gateway.models;
+      # `VmPolicy::validate_models`: no alias twice.
+      seen = lib.foldl' (
+        acc: m:
+        lib.throwIf (builtins.elem m.alias acc) (err "model alias '${m.alias}' is defined twice") (
+          acc ++ [ m.alias ]
+        )
+      ) [ ] checked;
+      renderModel =
+        m:
+        "\n[[models]]\n"
+        + "alias = ${tomlString m.alias}\n"
+        + "provider = ${tomlString m.provider}\n"
+        + "model = ${tomlString m.model}\n"
+        + lib.optionalString (m.initialQuota != null) "initial_quota = ${toString m.initialQuota}\n"
+        + lib.optionalString (m.quota != null) "quota = \"${m.quota}\"\n";
+    in
+    lib.throwIf (gateway.models != [ ] && !gateway.enable)
+      (err "models while the gateway is off — turn the gateway on or drop models")
+      (builtins.seq (builtins.length seen) (lib.concatMapStrings renderModel checked));
+
   # `<definitions root>/vms/<name>/policy.toml` — the base policy
   # (ADR-0006/0022), byte-compatible with `VmPolicy`'s serde shape
   # (crates/common/src/policy.rs): `version`, then one `[[rules]]` table per
@@ -853,18 +923,20 @@ let
   # switch` swaps this file, and `soda policy push` applies it to a
   # running VM.
   renderPolicy =
-    name: vm:
+    name: vm: providerNames:
     let
       opt = "vms.${name}.policy";
       # Validated first: rendering from these forces every rule's check,
       # so a bad rule fails the rebuild, not the first connection.
       rules = map (validateRule "${opt}.rules") vm.policy.rules;
       blocklist = map (validateBlocklistEntry "${opt}.blocklist") vm.policy.blocklist;
-      # `VmPolicy`'s field order — rules, `[gateway]`, blocklist — so the
-      # render is byte-compatible with what the Rust side writes.
+      # `VmPolicy`'s field order — rules, `[gateway]`, `[[models]]`,
+      # blocklist — so the render is byte-compatible with what the Rust
+      # side writes.
       body =
         lib.concatMapStrings renderRule rules
         + renderGateway "vms.${name}.gateway" vm.gateway rules
+        + renderModels "vms.${name}.gateway.models" vm.gateway providerNames
         + lib.concatMapStrings renderBlocklistEntry blocklist;
     in
     builtins.seq (policyVersion body) (
@@ -990,13 +1062,15 @@ let
         type = lib.types.submodule gatewayOptions;
         default = { };
         description = ''
-          The inference gateway's settings (ADR-0020), rendered into the
-          base policy's `[gateway]` table: `enable` is what `soda gateway
-          enable` writes for a user VM, and it needs a `service` rule for
-          `inference` in policy.rules — without one the rebuild fails,
-          because nothing could ever reach the gateway. The runtime
-          gateway verbs stay refused for a declared VM (see policy);
-          `models` is a later commit.
+          The inference gateway (ADR-0020), rendered into the base
+          policy: `enable` is what `soda gateway enable` writes for a
+          user VM, and it needs a `service` rule for `inference` in
+          policy.rules — without one the rebuild fails, because nothing
+          could ever reach the gateway. `models` is the alias table —
+          what `soda model add` writes for a user VM, with every
+          `provider` cross-checked against sodabox.providers. The
+          runtime gateway/model verbs stay refused for a declared VM
+          (see policy).
         '';
       };
     };
@@ -1115,7 +1189,9 @@ let
 
   # The per-VM policy option (ADR-0006/0022): the allowlist and the
   # blocklist, in the same vocabulary `soda allow`/`block` write. The
-  # gateway and its model aliases stay a later commit.
+  # gateway and its model aliases live in their own option (see
+  # `gatewayOptions`) — the settings `soda gateway enable` and
+  # `soda model add` would write for a user VM.
   policyOptions = {
     options = {
       rules = lib.mkOption {
@@ -1140,9 +1216,9 @@ let
     };
   };
 
-  # The gateway option surface — the settings half of `[gateway]`
-  # (ADR-0020/0022): the two fields `GatewayConfig` owns. `models` is a
-  # later commit and will join this same submodule.
+  # The gateway option surface (ADR-0020/0022): the settings `GatewayConfig`
+  # owns (`enable`, the VM-wide `quota`) plus the `[[models]]` alias table
+  # `soda model add` writes for a user VM.
   gatewayOptions = {
     options = {
       enable = lib.mkOption {
@@ -1167,6 +1243,80 @@ let
           every alias (`quota unlimited` for a user VM). It only means
           something with `enable` — the rebuild fails on a quota for a
           gateway that is off.
+        '';
+      };
+
+      models = lib.mkOption {
+        type = lib.types.listOf (lib.types.submodule modelOptions);
+        default = [ ];
+        description = ''
+          The alias table (ADR-0020): what the guest sends as `model`, and
+          which provider and upstream model it stands for. Rendered into
+          the base policy's `[[models]]` — the aliases are also the
+          allowlist of models, so a name without one is rejected. Each
+          `provider` must be declared in sodabox.providers: a declared VM
+          resolves its providers from the host config only, and the
+          rebuild fails on one it could never resolve.
+        '';
+      };
+    };
+  };
+
+  # One `[[models]]` entry — the `ModelAlias` subset the host config can
+  # own (ADR-0020/0022): the alias the guest sends, the provider file that
+  # says how to reach the upstream, the upstream model's name, and the
+  # quota knobs `soda model add`/`quota unlimited` would write.
+  modelOptions = {
+    options = {
+      alias = lib.mkOption {
+        type = lib.types.str;
+        description = ''
+          The name the guest sends as `model`, e.g. foo:13b — matched
+          exactly, so it must be printable without whitespace, and at
+          most 128 bytes.
+        '';
+      };
+
+      provider = lib.mkOption {
+        type = lib.types.str;
+        description = ''
+          A provider declared in sodabox.providers — a declared VM
+          resolves providers from the host config only (ADR-0022), so a
+          name that exists only in the user's dir fails the rebuild
+          instead of failing every request.
+        '';
+      };
+
+      model = lib.mkOption {
+        type = lib.types.nonEmptyStr;
+        description = "The upstream model name sent to the provider.";
+      };
+
+      initialQuota = lib.mkOption {
+        # Nix integers cap below u64::MAX, so every value this accepts
+        # fits the field the gateway parses it into.
+        type = lib.types.nullOr lib.types.ints.unsigned;
+        default = null;
+        description = ''
+          The token balance written to the ledger when the alias is
+          first used (`soda model add --initial-quota`; default 0).
+        '';
+      };
+
+      quota = lib.mkOption {
+        type = lib.types.nullOr (
+          lib.types.enum [
+            "limited"
+            "unlimited"
+          ]
+        );
+        default = null;
+        description = ''
+          `unlimited` stops metering this alias alone (`quota
+          unlimited <alias>` for a user VM). `limited` is the default
+          everywhere — and a no-op here, since the VM-wide mode can only
+          be turned off per alias — so the rebuild fails on it instead
+          of rendering a setting that does nothing.
         '';
       };
     };
@@ -1310,7 +1460,8 @@ in
 
   config = lib.mkIf (cfg.vms != { } || cfg.providers != { }) {
     environment.etc = lib.mkMerge (
-      lib.mapAttrsToList renderVm cfg.vms ++ lib.mapAttrsToList renderProvider cfg.providers
+      lib.mapAttrsToList (name: vm: renderVm name vm (lib.attrNames cfg.providers)) cfg.vms
+      ++ lib.mapAttrsToList renderProvider cfg.providers
     );
   };
 }

@@ -129,14 +129,15 @@ let
         message = "sodabox.vms.<name> lost its gateway option: ${toString vmOptionNames}";
       }
       {
-        # `models` joins this submodule in a later commit; until then the
-        # surface is exactly the settings half of `[gateway]`.
+        # `autoStart` is the remaining later commit; the gateway surface is
+        # the settings half of `[gateway]` plus the alias table.
         assertion =
           gatewayOptionNames == [
             "enable"
+            "models"
             "quota"
           ];
-        message = "sodabox.vms.<name>.gateway must expose exactly enable+quota (models is a later commit): ${toString gatewayOptionNames}";
+        message = "sodabox.vms.<name>.gateway must expose exactly enable+quota+models (autoStart is a later commit): ${toString gatewayOptionNames}";
       }
       {
         assertion = moduleEval.options.sodabox ? providers;
@@ -382,6 +383,105 @@ let
       ];
     }
   ];
+  # Dead or invalid model shapes (ADR-0020/0022): the rebuild fails on
+  # them instead of rendering aliases the gateway would refuse at load
+  # — or that could never resolve a provider.
+  badModels = [
+    {
+      why = "a model whose provider is not declared in sodabox.providers";
+      gateway.enable = true;
+      gateway.models = [
+        {
+          alias = "big";
+          provider = "missing";
+          model = "mistral-large-latest";
+        }
+      ];
+    }
+    {
+      why = "models while the gateway is off";
+      gateway.enable = false;
+      gateway.models = [
+        {
+          alias = "big";
+          provider = "ok";
+          model = "mistral-large-latest";
+        }
+      ];
+    }
+    {
+      why = "the same alias twice";
+      gateway.enable = true;
+      gateway.models = [
+        {
+          alias = "big";
+          provider = "ok";
+          model = "mistral-large-latest";
+        }
+        {
+          alias = "big";
+          provider = "ok";
+          model = "mistral-small-latest";
+        }
+      ];
+    }
+    {
+      why = "an alias with whitespace";
+      gateway.enable = true;
+      gateway.models = [
+        {
+          alias = "a b";
+          provider = "ok";
+          model = "mistral-large-latest";
+        }
+      ];
+    }
+    {
+      why = "an alias with a control character";
+      gateway.enable = true;
+      gateway.models = [
+        {
+          alias = "a\nb";
+          provider = "ok";
+          model = "mistral-large-latest";
+        }
+      ];
+    }
+    {
+      why = "a provider name outside the profile-name vocabulary";
+      gateway.enable = true;
+      gateway.models = [
+        {
+          alias = "big";
+          provider = "Not-Ok";
+          model = "mistral-large-latest";
+        }
+      ];
+    }
+    {
+      why = "an upstream model name with a control character";
+      gateway.enable = true;
+      gateway.models = [
+        {
+          alias = "big";
+          provider = "ok";
+          model = "mistral\tlarge";
+        }
+      ];
+    }
+    {
+      why = "a per-alias quota of limited, the default and a no-op";
+      gateway.enable = true;
+      gateway.models = [
+        {
+          alias = "big";
+          provider = "ok";
+          model = "mistral-large-latest";
+          quota = "limited";
+        }
+      ];
+    }
+  ];
   badPolicyRenders = map (
     bad:
     let
@@ -428,6 +528,39 @@ let
       ok = builtins.tryEval eval.config.environment.etc."sodabox/vms/bad/policy.toml".source;
     }
   ) badGateways;
+  # The model negatives need a provider the membership check accepts —
+  # `ok` is declared, each case's models reference it (or don't).
+  badModelRenders = map (
+    bad:
+    let
+      eval = import "${nixpkgs}/nixos/lib/eval-config.nix" {
+        system = pkgs.stdenv.hostPlatform.system;
+        modules = [
+          module
+          {
+            sodabox.providers.ok = {
+              api = "ollama";
+              baseUrl = "http://127.0.0.1:11434";
+            };
+            sodabox.vms.bad = {
+              user = "alice";
+              inherit (bad) gateway;
+              policy.rules = [
+                {
+                  kind = "service";
+                  name = "inference";
+                }
+              ];
+            };
+          }
+        ];
+      };
+    in
+    {
+      inherit (bad) why;
+      ok = builtins.tryEval eval.config.environment.etc."sodabox/vms/bad/policy.toml".source;
+    }
+  ) badModels;
   badAssertions =
     (map (bad: {
       assertion = !bad.ok.success;
@@ -440,7 +573,11 @@ let
     ++ (map (bad: {
       assertion = !bad.ok.success;
       message = "sodabox.vms.bad.gateway must fail the rebuild (${bad.why})";
-    }) badGatewayRenders);
+    }) badGatewayRenders)
+    ++ (map (bad: {
+      assertion = !bad.ok.success;
+      message = "sodabox.vms.bad.gateway.models must fail the rebuild (${bad.why})";
+    }) badModelRenders);
 in
 {
   name = "sodabox-module-render";
@@ -507,12 +644,27 @@ in
         beta.user = "bob";
         # The gateway surface (ADR-0020/0022): `enable` + the VM-wide
         # `quota`, rendered into `[gateway]` — with the `service` rule the
-        # guest needs to reach it. `models` is a later commit.
+        # guest needs to reach it — and the `[[models]]` alias table,
+        # with every field `ModelAlias` owns.
         gwd = {
           user = "alice";
           gateway = {
             enable = true;
             quota = "unlimited";
+            models = [
+              {
+                alias = "big";
+                provider = "mistral";
+                model = "mistral-large-latest";
+                initialQuota = 1000000;
+              }
+              {
+                alias = "raw";
+                provider = "local";
+                model = "llama3.2";
+                quota = "unlimited";
+              }
+            ];
           };
           policy.rules = [
             {
@@ -753,6 +905,16 @@ in
                 'name = "inference"\n'
                 '\n[gateway]\n'
                 'enabled = true\n'
+                'quota = "unlimited"\n'
+                '\n[[models]]\n'
+                'alias = "big"\n'
+                'provider = "mistral"\n'
+                'model = "mistral-large-latest"\n'
+                'initial_quota = 1000000\n'
+                '\n[[models]]\n'
+                'alias = "raw"\n'
+                'provider = "local"\n'
+                'model = "llama3.2"\n'
                 'quota = "unlimited"\n'
             )
             check_policy(

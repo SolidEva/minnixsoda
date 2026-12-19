@@ -9,19 +9,19 @@
 # quota ledger, that a used-up quota is refused, that unlimited use is
 # unmetered, and that revoking access hides the gateway again.
 #
-# It also pins the host-level provider rules (ADR-0022): the host
-# declares a same-named poison `ollama` through the NixOS module (a dead
-# port), the user's dir holds the real one, and `soda provider ls` marks
-# the collision host-wins — while the user VM keeps serving off its own
-# file, which every subtest below proves with the poison in place.
-#
-# The gateway-side half of the declared-VM resolution rules — a declared
-# VM serving off the host's provider file while ignoring a same-named user
-# poison — is deferred until the `gateway`/`models` policy options land
-# (ADR-0022 later commit): a declared VM's policy is the read-only base
-# alone for now, so its gateway is structurally off and the runtime verbs
-# that would configure it are refused. The resolution tiers themselves
-# are unit-tested in crates/common/src/provider.rs meanwhile.
+# It also pins the provider resolution rules (ADR-0022) on both sides:
+# the host declares a same-named poison `ollama` through the NixOS module
+# (a dead port) while the user's dir holds the real one — `soda provider
+# ls` marks the collision host-wins, and the user VM keeps serving off
+# its own file, which every subtest below proves with the poison in
+# place. And a second, *declared* VM (`gwd`) runs beside the user VM:
+# its gateway, service rule and alias all come from the host config, and
+# its alias must serve off the host's `ollama-host` file while the
+# user's dir holds a same-named poison pointing at a dead port — the
+# served request is the proof of which file was read. The runtime verbs
+# that would configure a declared VM's gateway are refused; the
+# rebuild-time cross-checks (a model whose provider is not declared in
+# sodabox.providers, and so on) are module-render's.
 #
 # Like persist-modes, the sodabox guest is prebuilt here (the test VM has no
 # network) and handed to sodabox through its SODABOX_NIX_BUILD seam. Needs
@@ -69,13 +69,23 @@ let
     base_url = "http://127.0.0.1:11434/v1"
     auth = { command = ["echo", "host-side-key"] }
   '';
+
+  # A user-dir poison file for the declared VM: same name as the host's
+  # `ollama-host`, but a dead port — if `gwd`'s gateway read the user's
+  # dir, its alias would dial this and fail.
+  ollamaHostPoison = pkgs.writeText "ollama-host.toml" ''
+    description = "poison: a user file a declared VM must not read"
+    api = "ollama"
+    base_url = "http://127.0.0.1:1"
+  '';
 in
 {
   name = "sodabox-inference-gateway";
 
   nodes.machine = {
     virtualisation = {
-      memorySize = 6144;
+      # Two guests run side by side in the subtests below.
+      memorySize = 8192;
       cores = 4;
       diskSize = 4096;
     };
@@ -90,10 +100,47 @@ in
     # user's real `ollama` — if `gw` resolved the host's file instead of
     # its own, its aliases would dial a dead port and every subtest below
     # would fail. `soda provider ls` must show the collision host-wins.
+    # `ollama-host` is the declared VM's real provider, shadowed in the
+    # user's dir by a same-named poison file.
     sodabox.providers.ollama = {
       description = "poison: the host's same-named shadow of the user's ollama";
       api = "ollama";
       baseUrl = "http://127.0.0.1:1";
+    };
+    sodabox.providers.ollama-host = {
+      description = "Ollama on the test VM, native API (host-declared)";
+      api = "ollama";
+      baseUrl = "http://127.0.0.1:11434";
+    };
+
+    # The declared VM (ADR-0022): its gateway, service rule and alias all
+    # come from the host config — the runtime verbs that would write them
+    # are refused — and it resolves providers from /etc/sodabox/providers/
+    # only, never from alice's own dir, which holds the poison files.
+    sodabox.vms.gwd = {
+      user = "alice";
+      cpus = 1;
+      mem = "1024M";
+      disk = "1G";
+      homeDisk = "256M";
+      persist = "full";
+      policy.rules = [
+        {
+          kind = "service";
+          name = "inference";
+        }
+      ];
+      gateway = {
+        enable = true;
+        models = [
+          {
+            alias = "qwen";
+            provider = "ollama-host";
+            model = "qwen3:0.6b";
+            initialQuota = 100000;
+          }
+        ];
+      };
     };
 
     services.ollama.enable = true;
@@ -137,17 +184,18 @@ in
     def sb(args):
         return machine.succeed(f"sb {args} --vm {VM}")
 
-    def guest(cmd):
-        return machine.succeed(f"sb ssh {VM} -- {shlex.quote(cmd)}")
+    def guest(cmd, vm=VM):
+        return machine.succeed(f"sb ssh {vm} -- {shlex.quote(cmd)}")
 
-    def request(path, body, stream=False):
+    def request(path, body, stream=False, vm=VM):
         """POST `body` from inside the guest; returns (status, response text)."""
         payload = shlex.quote(json.dumps(body))
         out = guest(
             f"curl -sS -m 600 -o /tmp/resp -w '%{{http_code}}'"
             " -H 'content-type: application/json'"
             " -H 'authorization: Bearer guest-placeholder'"
-            f" -d {payload} {URL}{path}; echo; cat /tmp/resp"
+            f" -d {payload} {URL}{path}; echo; cat /tmp/resp",
+            vm=vm,
         )
         status, _, text = out.partition("\n")
         return int(status), text
@@ -185,6 +233,7 @@ in
         for name, src in [
             ("ollama", "${ollamaProvider}"),
             ("ollama-openai", "${ollamaOpenaiProvider}"),
+            ("ollama-host", "${ollamaHostPoison}"),
         ]:
             machine.succeed(
                 f"runuser -u alice -- install -D -m 0644 {src}"
@@ -292,5 +341,45 @@ in
         # The user-only provider is listed too, marked user.
         assert rows["ollama-openai"][1] == "user", listing
         assert "11434" in rows["ollama-openai"][3], listing
+        # The declared VM's provider is the host's real one — the user's
+        # same-named poison (a dead port) lost the collision.
+        assert rows["ollama-host"][1] == "host", listing
+        assert "11434" in rows["ollama-host"][3], listing
+
+    with subtest("a declared VM serves off the host's providers only"):
+        # `gwd` is declared through the module (ADR-0022): its gateway,
+        # service rule and alias all come from the host config — the
+        # runtime verbs that would write them are refused. Its alias
+        # serves off the host's `ollama-host` file; the user's
+        # same-named poison points at a dead port, so a served request is
+        # the proof of which file was read. Every subtest above proved
+        # the other side — the user VM kept working off its own `ollama`
+        # despite the host's same-named poison.
+        machine.succeed("sb start gwd --net >/tmp/start-gwd.log 2>&1")
+        machine.wait_until_succeeds("sb ssh gwd -- true", timeout=900)
+        # The declared alias is the whole listing — no runtime adds.
+        listing = machine.succeed("sb model ls --vm gwd")
+        assert "-> ollama-host/qwen3:0.6b" in listing, listing
+        assert "(ollama, limited)" in listing, listing
+        # The runtime verbs that would reconfigure it are refused.
+        out = machine.fail("sb gateway disable --vm gwd 2>&1")
+        assert "is declared in the host config" in out, out
+        out = machine.fail("sb model add nope ollama-host/nope --vm gwd 2>&1")
+        assert "is declared in the host config" in out, out
+        body = chat("qwen") | {"stream": False, "think": False, "options": {"num_predict": 8}}
+        status, text = request("/api/chat", body, vm="gwd")
+        assert status == 200, text
+        r = json.loads(text)
+        assert r["done"] and r["eval_count"] > 0, r
+        # A name without an alias is the gateway's own refusal, never a
+        # dial-out.
+        status, text = request("/api/chat", chat("nope"), vm="gwd")
+        assert status == 404, (status, text)
+        assert "no such alias" in text, text
+        machine.succeed("sb stop gwd")
+        machine.wait_until_succeeds(
+            "flock -n /home/alice/.local/share/sodabox/gwd/data.img.lock true",
+            timeout=300,
+        )
   '';
 }

@@ -35,6 +35,19 @@
   so (`soda gateway enable` prints one for user VMs).
   `gateway.models` — the alias table, cross-checked against
   `sodabox.providers` — and `autoStart` are still later commits.
+- **Implemented (2026-12-19):** the declared alias table —
+  `sodabox.vms.<name>.gateway.models` renders `[[models]]` into the base
+  policy: what the guest sends as `model`, which declared provider and
+  upstream model it stands for, and the quota knobs `soda model add`
+  writes (`initialQuota`, per-alias `quota = "unlimited"`). The rebuild
+  fails on what the gateway would refuse at load (a bad alias, an alias
+  twice) and on what only the module can see: a model whose `provider`
+  is not declared in `sodabox.providers` — a declared VM has no
+  user-dir fallback, so the alias could never resolve — and models for
+  a gateway that is off. A per-alias `quota = "limited"` is refused as
+  the no-op it is (the VM-wide mode can only be turned off per alias).
+  `quota grant` keeps working (the ledger is state, not policy).
+  `autoStart` is the remaining later commit.
 - **Date:** 2026-12-12
 - **Deciders:** Project team
 - **Supersedes / Superseded by:** — (amends [ADR-0010](0010-packaging-and-rootless.md) and
