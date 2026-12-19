@@ -864,7 +864,10 @@ let
       providerOk = name: builtins.match "^[a-z0-9][a-z0-9_-]*$" name != null;
       # Control characters, the way `validate_alias` refuses them —
       # [:cntrl:] is 0x00–0x1f and 0x7f, Rust's ASCII `is_control` set.
-      hasControl = s: builtins.match "[[:cntrl:]]" s != null;
+      # `builtins.match` must match the whole string, so the `.*`s make
+      # this a containment test — tomlString's own idiom; without them
+      # only a lone control character would match.
+      hasControl = s: builtins.match ".*[[:cntrl:]].*" s != null;
       checkModel =
         m:
         lib.throwIf (m.alias == "" || builtins.stringLength m.alias > 128)
