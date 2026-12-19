@@ -21,6 +21,7 @@ pub mod probe;
 pub mod usage;
 
 use std::convert::Infallible;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
@@ -78,12 +79,29 @@ pub trait Providers: Send + Sync + 'static {
     fn get(&self, name: &str) -> Result<Provider, String>;
 }
 
-/// Providers from `$XDG_CONFIG_HOME/sodabox/providers/`.
-pub struct ProviderFiles;
+/// Providers from one directory of provider files — the one dir its VM
+/// resolves (ADR-0022): the definitions root's for a VM declared in the host
+/// config, the user's own otherwise. Re-reads the files on every request, so
+/// edits — and a `nixos-rebuild switch`, which swaps the definitions root's
+/// symlinks atomically — apply without a restart.
+pub struct ProviderFiles {
+    dir: PathBuf,
+}
+
+impl ProviderFiles {
+    /// The provider files of `vm`'s gateway, resolved once here: a switch
+    /// must not flip a running VM's provider source mid-run (ADR-0022 — a
+    /// switch never touches a running VM).
+    pub fn for_vm(vm: &str) -> Result<ProviderFiles, String> {
+        Ok(ProviderFiles {
+            dir: sodabox_common::provider::Provenance::for_vm(vm)?.dir(),
+        })
+    }
+}
 
 impl Providers for ProviderFiles {
     fn get(&self, name: &str) -> Result<Provider, String> {
-        Provider::load(name)
+        Provider::load_in(&self.dir, name)
     }
 }
 

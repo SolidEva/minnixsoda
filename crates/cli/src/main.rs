@@ -534,7 +534,7 @@ fn create(
         policy
             .validate_models()
             .map_err(|e| anyhow::anyhow!("merged policy is invalid: {e}"))?;
-        gateway::warn_missing_providers(&policy);
+        gateway::warn_missing_providers(name, &policy);
         file.set_version(1);
         Some(file)
     };
@@ -1321,7 +1321,7 @@ fn profile_add(names: &[String], vm: Option<String>) -> anyhow::Result<()> {
             changed |= report.changed();
         }
         if changed {
-            gateway::warn_missing_providers(&file.policy().map_err(|e| anyhow::anyhow!(e))?);
+            gateway::warn_missing_providers(&vm, &file.policy().map_err(|e| anyhow::anyhow!(e))?);
         }
         Ok(changed.then(|| format!("applied profiles {}", parts.join("; "))))
     })

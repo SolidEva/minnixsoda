@@ -223,6 +223,10 @@ base_url = "http://127.0.0.1:11434"    # the gateway dials from the host netns
   the VM.
 - A provider file holds the *how* (endpoint, auth). A VM's policy holds the
   *what* (which models). The ledger holds *how much* (token balances).
+- *Amended 2026-12-18 ([ADR-0022](0022-declarative-vms-nixos-module.md)).*
+  On NixOS hosts providers may also be declared in the host config, rendered
+  read-only under `/etc/sodabox/providers/`; a VM declared there resolves
+  its providers from that dir only, user VMs keep using their own.
 
 ### Aliases (per VM, in `policy.toml`)
 

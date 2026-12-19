@@ -12,7 +12,7 @@ use clap_complete::engine::ArgValueCandidates;
 use sodabox_common::event::now_ts;
 use sodabox_common::policy::{MergeReport, ModelChange, QuotaMode, VmPolicy};
 use sodabox_common::protocol::{Request, Response};
-use sodabox_common::provider::{self, Provider};
+use sodabox_common::provider::{self, Provenance, Provider};
 use sodabox_common::quota::{self, Balances, Entry, Ledger, Reason};
 use sodabox_supervisor::control::ControlClient;
 
@@ -34,7 +34,8 @@ pub enum GatewayAction {
 
 #[derive(Subcommand)]
 pub enum ProviderAction {
-    /// list the providers in $XDG_CONFIG_HOME/sodabox/providers/
+    /// list the providers on this host — declared in the host config and
+    /// the user's own, marked host/user
     Ls,
     /// print a provider file
     Show {
@@ -123,22 +124,37 @@ pub fn warn_conflicts(profile: &str, report: &MergeReport) {
     }
 }
 
-/// Tell the user about aliases whose provider file this host doesn't have
-/// (yet): requests for them fail until it exists.
-pub fn warn_missing_providers(policy: &VmPolicy) {
+/// Tell the user about aliases whose provider file this VM doesn't resolve
+/// (yet): requests for them fail until it exists. The check is the VM's own
+/// lookup ([`Provider::load_for_vm`]), so a warning can never point at a
+/// file the VM's gateway would not read — and the hint says where the file
+/// belongs: a declared VM's providers come from the host config (ADR-0022),
+/// a user VM's from its own config dir.
+pub fn warn_missing_providers(vm: &str, policy: &VmPolicy) {
+    // A definition that exists but does not load is not this warning's to
+    // report — the VM will not start — so stay quiet rather than guess.
+    let Ok(provenance) = Provenance::for_vm(vm) else {
+        return;
+    };
     let mut missing: Vec<&str> = policy
         .models
         .iter()
         .map(|m| m.provider.as_str())
-        .filter(|p| Provider::load(p).is_err())
+        .filter(|p| Provider::load_in(&provenance.dir(), p).is_err())
         .collect();
     missing.sort_unstable();
     missing.dedup();
     for p in missing {
-        println!(
-            "warning: no provider '{p}' on this host yet; add {}",
-            sodabox_common::paths::provider_path(p).display()
-        );
+        match provenance {
+            Provenance::Host => println!(
+                "warning: no provider '{p}' declared in the host config yet; \
+                 add sodabox.providers.{p} and rebuild"
+            ),
+            Provenance::User => println!(
+                "warning: no provider '{p}' on this host yet; add {}",
+                provenance.path(p).display()
+            ),
+        }
     }
 }
 
@@ -173,34 +189,40 @@ pub fn gateway(action: GatewayAction) -> anyhow::Result<()> {
 pub fn provider(action: ProviderAction) -> anyhow::Result<()> {
     match action {
         ProviderAction::Ls => {
-            let names = provider::list()?;
+            let names = provider::list_all()?;
             if names.is_empty() {
                 println!(
-                    "no providers in {}",
-                    sodabox_common::paths::providers_dir().display()
+                    "no providers in {} or {}",
+                    Provenance::Host.dir().display(),
+                    Provenance::User.dir().display(),
                 );
                 return Ok(());
             }
-            for name in names {
-                match Provider::load(&name) {
+            for (name, provenance) in names {
+                match Provider::load_in(&provenance.dir(), &name) {
                     Ok(p) => println!(
-                        "{name:<20} {:<8} {:<40} {}",
+                        "{name:<20} {:<4} {:<8} {:<40} {}",
+                        provenance.as_str(),
                         p.spec.api,
                         p.spec.base_url,
                         auth_source(&p)
                     ),
-                    Err(e) => println!("{name:<20} invalid: {e}"),
+                    Err(e) => println!("{name:<20} {:<4} invalid: {e}", provenance.as_str()),
                 }
             }
             Ok(())
         }
         ProviderAction::Show { name } => {
-            // Validates the file too; it holds no secret, only where to get one.
-            Provider::load(&name).map_err(|e| anyhow::anyhow!(e))?;
-            print!(
-                "{}",
-                std::fs::read_to_string(sodabox_common::paths::provider_path(&name))?
+            // Validates the file too; it holds no secret, only where to get
+            // one. The provenance goes to stderr so stdout stays exactly
+            // the file.
+            let (_, provenance) = Provider::resolve(&name).map_err(|e| anyhow::anyhow!(e))?;
+            eprintln!(
+                "provider '{name}' ({}) at {}",
+                provenance.as_str(),
+                provenance.path(&name).display()
             );
+            print!("{}", std::fs::read_to_string(provenance.path(&name))?);
             Ok(())
         }
         ProviderAction::Test { name, model } => provider_test(&name, model.as_deref()),
@@ -215,10 +237,12 @@ const MODELS_SHOWN: usize = 20;
 fn provider_test(name: &str, model: Option<&str>) -> anyhow::Result<()> {
     use sodabox_gateway::probe::{self, ProbeError};
 
-    let p = Provider::load(name).map_err(|e| anyhow::anyhow!(e))?;
+    let (p, provenance) = Provider::resolve(name).map_err(|e| anyhow::anyhow!(e))?;
     println!(
-        "provider '{name}' ({} API, {})",
-        p.spec.api, p.spec.base_url
+        "provider '{name}' ({}, {} API, {})",
+        provenance.as_str(),
+        p.spec.api,
+        p.spec.base_url
     );
     let result = rt()?.block_on(probe::probe(&p));
     let probe = match result {
@@ -299,7 +323,7 @@ pub fn model(action: ModelAction) -> anyhow::Result<()> {
                 return Ok(());
             }
             for m in &policy.models {
-                let api = match Provider::load(&m.provider) {
+                let api = match Provider::load_for_vm(&vm, &m.provider) {
                     Ok(p) => p.spec.api.to_string(),
                     Err(_) => "missing provider".to_string(),
                 };
@@ -330,7 +354,7 @@ pub fn model(action: ModelAction) -> anyhow::Result<()> {
                 .map(quota::parse_tokens)
                 .transpose()
                 .map_err(|e| anyhow::anyhow!(e))?;
-            if let Err(e) = Provider::load(provider_name) {
+            if let Err(e) = Provider::load_for_vm(&vm, provider_name) {
                 println!("warning: {e}");
             }
             apply_edit(&vm, |file| {

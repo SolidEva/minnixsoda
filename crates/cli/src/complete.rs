@@ -63,12 +63,13 @@ pub fn services() -> Vec<CompletionCandidate> {
         .collect()
 }
 
-/// Inference providers in the providers dir (ADR-0020).
+/// Inference providers visible on this host (ADR-0020/0022): declared in
+/// the host config and the user's own, host first on a collision.
 pub fn providers() -> Vec<CompletionCandidate> {
-    sodabox_common::provider::list()
+    sodabox_common::provider::list_all()
         .unwrap_or_default()
         .into_iter()
-        .map(CompletionCandidate::new)
+        .map(|(name, _)| CompletionCandidate::new(name))
         .collect()
 }
 

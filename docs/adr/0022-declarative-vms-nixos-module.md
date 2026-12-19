@@ -7,7 +7,12 @@
   unchanged rootless CLI seeing and booting declared VMs (`ls` labels,
   `create` refusal, first-`start` materialization, `rm` data-dir-only),
   with the render and nested-KVM e2e checks. Base ∪ overlay policy,
-  providers, `autoStart` and the rest of this ADR are later commits.
+  `autoStart` and the rest of this ADR are later commits.
+- **Implemented (2026-12-18):** host-declared providers —
+  `sodabox.providers.<name>` renders `/etc/sodabox/providers/<name>.toml`;
+  a declared VM resolves its providers from there and, for now, from
+  nowhere else; user VMs keep their own dir; `soda provider ls` marks
+  provenance `host`/`user`.
 - **Date:** 2026-12-12
 - **Deciders:** Project team
 - **Supersedes / Superseded by:** — (amends [ADR-0010](0010-packaging-and-rootless.md) and
@@ -218,10 +223,13 @@ $XDG_DATA_HOME/sodabox/<vm>/           (unchanged: user-owned, mutable)
   **no option for a literal key exists**, so nothing tempts a credential into
   the store or the host config. `soda provider ls` marks provenance
   `host`/`user`.
-- Lookup for a declared VM: definitions root first, then the user's
-  `providers/` dir. One precedence rule everywhere: **the host definition
-  wins, user files fill the gaps, state stays separate.** User VMs keep
-  using only their own dir (unchanged).
+- Lookup for a declared VM: the definitions root **only**, for now — the
+  user-dir fallback is deliberately deferred until base ∪ overlay policy
+  lands, so the host config is the whole source of truth for a declared
+  VM's providers (a user-only name is missing for it). User VMs keep using
+  only their own dir (unchanged). Host-level commands (`soda provider
+  ls|show|test`) apply the one precedence rule everywhere else: **the host
+  definition wins, user files fill the gaps, state stays separate.**
 
 ### `autoStart`: a unit that drops to the user
 

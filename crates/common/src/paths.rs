@@ -148,8 +148,11 @@ pub fn profile_path(name: &str) -> PathBuf {
     profiles_dir().join(format!("{name}.toml"))
 }
 
-/// `$XDG_CONFIG_HOME/sodabox/providers/` — inference providers (ADR-0020), one
-/// `<name>.toml` each. Host-wide; never copied into a VM.
+/// `$XDG_CONFIG_HOME/sodabox/providers/` — the user's own inference providers
+/// (ADR-0020), one `<name>.toml` each. Host-wide; never copied into a VM.
+/// A VM created with `soda create` resolves its providers from here (and
+/// from nowhere else); a VM declared in the host config resolves from
+/// [`system_providers_dir`] instead ([`crate::provider::Provenance`]).
 pub fn providers_dir() -> PathBuf {
     config_dir().join("providers")
 }
@@ -158,6 +161,21 @@ pub fn providers_dir() -> PathBuf {
 /// passed [`crate::provider::validate_name`].
 pub fn provider_path(name: &str) -> PathBuf {
     providers_dir().join(format!("{name}.toml"))
+}
+
+/// `<system_root>/providers/` — providers declared in the host config
+/// (ADR-0022), one `<name>.toml` each, rendered read-only by the NixOS module
+/// next to the VM definitions. Host config, not state: sodabox never writes
+/// here. A VM declared in the host config resolves its providers from here
+/// and, for now, from nowhere else.
+pub fn system_providers_dir() -> PathBuf {
+    system_root().join("providers")
+}
+
+/// `<system_root>/providers/<name>.toml`. `name` must already have passed
+/// [`crate::provider::validate_name`].
+pub fn system_provider_path(name: &str) -> PathBuf {
+    system_providers_dir().join(format!("{name}.toml"))
 }
 
 /// `$XDG_DATA_HOME/sodabox/<vm>/quota.jsonl` — the VM's token quota ledger
@@ -251,6 +269,36 @@ pub fn vm_definition_dir(vm: &str) -> PathBuf {
     vm_definitions_root().join(vm)
 }
 
+/// Tests that touch `SODABOX_SYSTEM_DIR`/`XDG_CONFIG_HOME` take this lock:
+/// they mutate process-global state, and the tests in this binary run in
+/// parallel. `pub(crate)` — [`crate::provider`]'s tests share it.
+#[cfg(test)]
+pub(crate) static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Point `XDG_CONFIG_HOME` at `config` until dropped, restoring whatever was
+/// set before. Only take while holding [`ENV_LOCK`].
+#[cfg(test)]
+pub(crate) struct ConfigHomeGuard(Option<std::ffi::OsString>);
+
+#[cfg(test)]
+impl ConfigHomeGuard {
+    pub(crate) fn set(config: &Path) -> ConfigHomeGuard {
+        let guard = ConfigHomeGuard(std::env::var_os("XDG_CONFIG_HOME"));
+        std::env::set_var("XDG_CONFIG_HOME", config);
+        guard
+    }
+}
+
+#[cfg(test)]
+impl Drop for ConfigHomeGuard {
+    fn drop(&mut self) {
+        match self.0.take() {
+            Some(v) => std::env::set_var("XDG_CONFIG_HOME", v),
+            None => std::env::remove_var("XDG_CONFIG_HOME"),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -313,10 +361,6 @@ mod tests {
         assert!(remove_dir_quiet(&runtime_dir(&vm)).is_ok());
     }
 
-    /// Tests that touch `SODABOX_SYSTEM_DIR` take this lock: they mutate
-    /// process-global state, and the tests in this binary run in parallel.
-    static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
     #[test]
     fn system_root_defaults_to_etc_sodabox() {
         let _guard = ENV_LOCK.lock().unwrap();
@@ -364,27 +408,6 @@ mod tests {
     fn write_guest_input(dir: &Path) {
         std::fs::create_dir_all(dir).unwrap();
         std::fs::write(dir.join("configuration.nix"), "# guest input\n").unwrap();
-    }
-
-    /// Point `XDG_CONFIG_HOME` at `config` until dropped, restoring whatever
-    /// was set before. Only take while holding `ENV_LOCK`.
-    struct ConfigHomeGuard(Option<std::ffi::OsString>);
-
-    impl ConfigHomeGuard {
-        fn set(config: &Path) -> ConfigHomeGuard {
-            let guard = ConfigHomeGuard(std::env::var_os("XDG_CONFIG_HOME"));
-            std::env::set_var("XDG_CONFIG_HOME", config);
-            guard
-        }
-    }
-
-    impl Drop for ConfigHomeGuard {
-        fn drop(&mut self) {
-            match self.0.take() {
-                Some(v) => std::env::set_var("XDG_CONFIG_HOME", v),
-                None => std::env::remove_var("XDG_CONFIG_HOME"),
-            }
-        }
     }
 
     #[test]

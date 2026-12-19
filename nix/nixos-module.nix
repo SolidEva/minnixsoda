@@ -17,11 +17,19 @@
 #                            the hostname derived from the VM name
 #   guest/nixpkgs            a symlink to the pinned nixpkgs source
 #
-# Commit 1 renders no `policy.toml` and no `providers/`: nothing reads a base
-# policy yet, and rendering one that nothing consumes would be silent drift —
-# the thing the ADR exists to prevent. Base ∪ overlay policy, providers and
-# `autoStart` units are later commits, so their options deliberately do not
-# exist yet; adding them later is non-breaking.
+#   providers/<name>.toml    host-wide provider files (ADR-0020), one per
+#                            sodabox.providers.<name>, byte-compatible with
+#                            ProviderSpec (crates/common/src/provider.rs)
+#
+# Providers are rendered because the CLI reads them (ADR-0022 commit 2): a
+# VM declared here resolves its model aliases' providers from
+# /etc/sodabox/providers/ — and, for now, from nowhere else — while user VMs
+# keep using only their own dir; `soda provider ls` marks which is which.
+# No `policy.toml` yet: nothing reads a base policy, and rendering one that
+# nothing consumes would be silent drift — the thing the ADR exists to
+# prevent. Base ∪ overlay policy and `autoStart` units are later commits, so
+# their options deliberately do not exist yet; adding them later is
+# non-breaking.
 #
 # Import it from a flake:
 #   inputs.sodabox.url = "github:mguentner/sodabox";
@@ -151,6 +159,45 @@ let
       + "use only [a-z0-9-] (the same rule as `soda create --hostname name`)"
     ) label;
 
+  # `provider::validate_name` (crates/common/src/provider.rs) — the profile
+  # name rules: the name becomes a file under /etc/sodabox/providers/, so it
+  # must be a single path segment in that vocabulary.
+  assertValidProviderName =
+    name:
+    lib.throwIf (builtins.match "^[a-z0-9][a-z0-9_-]*$" name == null || builtins.stringLength name > 64)
+      (
+        "sodabox.providers: '${name}' is not a valid provider name: use lowercase "
+        + "letters, digits, '-' and '_' (it becomes /etc/sodabox/providers/${name}.toml)"
+      )
+      name;
+
+  # The same rules `Provider::parse` applies (crates/common/src/provider.rs),
+  # so a bad provider fails the *rebuild* with a pointer at the option — not
+  # the first request that names it. Messages keep that file's wording.
+  validateProvider =
+    name: p:
+    let
+      err = msg: "sodabox.providers.${name}: ${msg}";
+      a = p.auth;
+      # `Auth`'s rule: exactly one credential source, and it must be non-empty.
+      exactlyOne =
+        (a.command != null && a.command != [ ] && a.env == null)
+        || (a.env != null && a.env != "" && a.command == null);
+    in
+    lib.throwIf (!(lib.hasPrefix "http://" p.baseUrl || lib.hasPrefix "https://" p.baseUrl))
+      (err "baseUrl must start with http:// or https://")
+      (
+        lib.throwIf (a != null && !exactlyOne) (err "auth needs exactly one of `command` or `env`") (
+          lib.throwIf (
+            a != null && (a.header == "" || !builtins.all isHeaderNameByte (lib.stringToCharacters a.header))
+          ) (err "invalid auth header name") p
+        )
+      );
+
+  # RFC 9110 token characters, the bytes a header name may have
+  # (`is_header_name_byte`).
+  isHeaderNameByte = c: builtins.match "[A-Za-z0-9!#$%&'*+.^_`|~-]" c != null;
+
   ###### Rendering ######
 
   # A TOML basic string, escaped the way the `toml` crate escapes them.
@@ -163,6 +210,11 @@ let
     ) "cannot render a value containing control characters as TOML" "\""
     + lib.escape [ "\\" "\"" ] s
     + "\"";
+
+  # A TOML array of strings, the way the `toml` crate writes them. Only
+  # ever rendered for a non-empty list (validated first), so the `[]` case
+  # never occurs.
+  tomlArray = xs: "[" + lib.concatStringsSep ", " (map tomlString xs) + "]";
 
   # `<definitions root>/vms/<name>/definition.toml` — byte-compatible with
   # `VmDefinition`'s serde serialization (crates/common/src/definition.rs),
@@ -360,6 +412,40 @@ let
       "sodabox/vms/${name}/guest/nixpkgs".source = pin;
     };
 
+  # One declared provider → its file under /etc/sodabox/providers/. The same
+  # symlink-into-store pattern as `renderVm`: read-only by construction,
+  # GC-rooted by the host config, swapped atomically on `nixos-rebuild
+  # switch` — and re-read by the gateway per request, so a switch reaches a
+  # declared VM's running gateway without a restart.
+  renderProvider =
+    name: p:
+    let
+      # Forced so a bad provider fails the rebuild, not the first request.
+      _name = assertValidProviderName name;
+      _valid = validateProvider name p;
+      line = k: v: "${k} = ${v}\n";
+      # `ProviderSpec`'s field order; `None`s and the default header are
+      # omitted — they parse back to the same values.
+      a = p.auth;
+      authSection = lib.optionalString (a != null) (
+        "\n[auth]\n"
+        + lib.optionalString (a.header != "authorization") (line "header" (tomlString a.header))
+        + lib.optionalString (a.scheme != null) (line "scheme" (tomlString a.scheme))
+        + lib.optionalString (a.command != null) (line "command" (tomlArray a.command))
+        + lib.optionalString (a.env != null) (line "env" (tomlString a.env))
+      );
+    in
+    builtins.seq _name (
+      builtins.seq _valid {
+        "sodabox/providers/${name}.toml".source = pkgs.writeText "sodabox-provider-${name}.toml" (
+          lib.optionalString (p.description != null) (line "description" (tomlString p.description))
+          + line "api" (tomlString p.api)
+          + line "base_url" (tomlString p.baseUrl)
+          + authSection
+        );
+      }
+    );
+
   # The per-VM option surface — the resources + guest subset only (ADR-0022
   # commit 1). policy/gateway/providers/autoStart are later commits; they
   # are absent on purpose so that adding them is non-breaking.
@@ -453,6 +539,97 @@ let
       };
     };
   };
+
+  # The per-provider option surface — the `ProviderSpec` subset the host
+  # config can own (ADR-0022): the *how* (endpoint, API kind, credential
+  # reference). `auth` is `command` or `env` — there is deliberately no
+  # option for a literal key, so nothing tempts a credential into the
+  # store or the host config.
+  authOptions = {
+    options = {
+      header = lib.mkOption {
+        type = lib.types.str;
+        default = "authorization";
+        description = ''
+          The header that carries the credential. The default is the
+          `authorization` header (with the `Bearer` scheme); set e.g.
+          `"x-api-key"` for a provider that wants its own.
+        '';
+      };
+
+      scheme = lib.mkOption {
+        type = lib.types.nullOr lib.types.str;
+        default = null;
+        description = ''
+          The prefix written before the credential, e.g. `"Bearer"`.
+          The default is `Bearer` for the `authorization` header and none
+          for any other; set `""` explicitly for none on the
+          `authorization` header.
+        '';
+      };
+
+      command = lib.mkOption {
+        type = lib.types.nullOr (lib.types.listOf lib.types.str);
+        default = null;
+        description = ''
+          A command whose trimmed stdout is the credential, e.g.
+          `[ "pass" "show" "llm/mistral" ]`. It runs as the VM's
+          unprivileged user when the gateway first needs the credential;
+          sodabox stores no secret itself.
+        '';
+      };
+
+      env = lib.mkOption {
+        type = lib.types.nullOr lib.types.str;
+        default = null;
+        description = ''
+          An environment variable of the supervisor that holds the
+          credential.
+        '';
+      };
+    };
+  };
+
+  providerOptions = {
+    options = {
+      api = lib.mkOption {
+        type = lib.types.enum [
+          "openai"
+          "mistral"
+          "ollama"
+        ];
+        description = ''
+          The API the provider speaks upstream: `openai`
+          (OpenAI-compatible Chat Completions — OpenAI, OpenRouter, vLLM,
+          Ollama's /v1; baseUrl ends in the version path, e.g. `…/v1`),
+          `mistral` (Chat Completions with Mistral's own usage reporting),
+          or `ollama` (the native API; baseUrl is the server root).
+        '';
+      };
+
+      baseUrl = lib.mkOption {
+        type = lib.types.str;
+        description = "The provider's endpoint, starting with `http://` or `https://`.";
+      };
+
+      description = lib.mkOption {
+        type = lib.types.nullOr lib.types.str;
+        default = null;
+        description = "A human-readable note, rendered into the provider file.";
+      };
+
+      auth = lib.mkOption {
+        type = lib.types.nullOr (lib.types.submodule authOptions);
+        default = null;
+        description = ''
+          How the gateway authenticates to the provider — a credential
+          reference (`command` or `env`, exactly one), never a literal
+          key. Leave unset for providers that need no auth (e.g. a local
+          Ollama).
+        '';
+      };
+    };
+  };
 in
 {
   options.sodabox = {
@@ -483,9 +660,25 @@ in
         `start`.
       '';
     };
+
+    providers = lib.mkOption {
+      type = lib.types.attrsOf (lib.types.submodule providerOptions);
+      default = { };
+      description = ''
+        Host-wide inference providers (ADR-0020), declared in the host
+        configuration (ADR-0022) and rendered read-only under
+        /etc/sodabox/providers/. A VM declared here (sodabox.vms)
+        resolves its model aliases' providers from there — for now it
+        does not fall back to the user's own providers dir — while user
+        VMs keep using only their own dir (unchanged). `soda provider ls`
+        marks each row host/user.
+      '';
+    };
   };
 
-  config = lib.mkIf (cfg.vms != { }) {
-    environment.etc = lib.mkMerge (lib.mapAttrsToList renderVm cfg.vms);
+  config = lib.mkIf (cfg.vms != { } || cfg.providers != { }) {
+    environment.etc = lib.mkMerge (
+      lib.mapAttrsToList renderVm cfg.vms ++ lib.mapAttrsToList renderProvider cfg.providers
+    );
   };
 }

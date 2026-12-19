@@ -1,7 +1,9 @@
 # E2E test for VMs declared in the host config (ADR-0022, chunk 9): the NixOS
 # module renders a VM for an unprivileged user, and the *unchanged* rootless
 # CLI sees and boots it. This is the ADR's test paragraph minus its policy
-# clauses (base ∪ overlay is commit 2):
+# clauses (base ∪ overlay is a later commit), plus the host-declared
+# provider's CLI visibility (the gateway-side provider resolution is
+# inference-gateway's to check):
 #
 #   1. the machine declares a VM via the module for user `alice`;
 #   2. `soda ls` shows it before any start (declared-never-started);
@@ -104,6 +106,18 @@ in
 
     sodabox.vms.${vmName} = vmConfig;
 
+    # A host-declared provider (ADR-0022): the bytes are module-render's;
+    # this test pins that the *CLI* sees the host declaration — `provider
+    # ls` marks it `host`, `provider show` resolves it — and that a
+    # declared VM does not resolve providers from the user's own dir (the
+    # gateway e2e for that is inference-gateway's).
+    sodabox.providers.example = {
+      description = "an example provider, never dialed in this test";
+      api = "openai";
+      baseUrl = "https://example.invalid/v1";
+      auth.env = "EXAMPLE_KEY";
+    };
+
     # The host-config change of step 5: a second generation with the VM's
     # mem raised, built (and GC-rooted) with this one. `nixos-rebuild
     # switch` to it is the activation below — which must not touch the
@@ -172,6 +186,22 @@ in
         # /etc → /etc/static → store symlink chain.
         pin = machine.succeed(f"readlink -f {DEF}/guest/nixpkgs").strip()
         assert pin == "${nixpkgs.outPath}", pin
+
+    with subtest("a declared provider is visible to the CLI as host"):
+        provider = machine.succeed("cat /etc/sodabox/providers/example.toml")
+        assert 'api = "openai"' in provider, provider
+        assert 'base_url = "https://example.invalid/v1"' in provider, provider
+        assert 'env = "EXAMPLE_KEY"' in provider, provider
+        # `provider ls` marks provenance host/user (ADR-0022); alice has no
+        # user providers, so the host one is the whole listing.
+        listing = machine.succeed("sb provider ls")
+        row = next(l.split() for l in listing.splitlines() if l.startswith("example"))
+        assert row[1] == "host", listing
+        assert row[2] == "openai" and "https://example.invalid/v1" in row[3], listing
+        # Host-level resolution finds it (show prints the file on stdout;
+        # the provenance line goes to stderr).
+        shown = machine.succeed("sb provider show example")
+        assert 'base_url = "https://example.invalid/v1"' in shown, shown
 
     with subtest("a declared VM lists as declared before it is ever started"):
         listing, row = ls_row()

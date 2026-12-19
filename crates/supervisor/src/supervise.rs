@@ -660,16 +660,21 @@ async fn serve(
             .with_pending(pending.clone()),
     );
     // Inference gateway (ADR-0020): runs in this process and serves the
-    // connections the proxy hands it for the gateway address. Not critical:
-    // if it can't start (unreadable quota ledger, no TLS roots), the VM runs
-    // without it and the gateway address is blocked like any other.
-    let gateway = match Gateway::new(
-        &plan.name,
-        &plan.policy,
-        sodabox_common::quota::Ledger::for_vm(&plan.name),
-        Arc::new(ProviderFiles),
-        event_sink.clone(),
-    ) {
+    // connections the proxy hands it for the gateway address. Its provider
+    // files are the VM's own resolution (ADR-0022): the definitions root's
+    // for a declared VM, the user's own otherwise, resolved once here. Not
+    // critical: if it can't start (unreadable quota ledger, no TLS roots),
+    // the VM runs without it and the gateway address is blocked like any
+    // other.
+    let gateway = match ProviderFiles::for_vm(&plan.name).and_then(|files| {
+        Gateway::new(
+            &plan.name,
+            &plan.policy,
+            sodabox_common::quota::Ledger::for_vm(&plan.name),
+            Arc::new(files),
+            event_sink.clone(),
+        )
+    }) {
         Ok(g) => Some(g),
         Err(e) => {
             eprintln!("soda: inference gateway unavailable: {e}");
@@ -1607,7 +1612,7 @@ mod tests {
             "vm1",
             &VmPolicy::default(),
             sodabox_common::quota::Ledger::at(dir.join("quota.jsonl")),
-            Arc::new(ProviderFiles),
+            Arc::new(ProviderFiles::for_vm("vm1").unwrap()),
             Arc::new(NoEvents),
         )
         .unwrap();
