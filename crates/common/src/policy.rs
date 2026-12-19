@@ -1665,6 +1665,31 @@ name = \"agent\"\nuser = \"alice\"\ncpus = 1\nmem = \"2048M\"\ndisk = \"8G\"\npe
     /// module-render.nix); serde's shapes are what make any drift a load
     /// error.
     #[test]
+    fn parses_the_module_rendered_gateway_shape() {
+        // The gateway half of the module's render (ADR-0022):
+        // `[gateway]` between the rules and the blocklist — `VmPolicy`'s
+        // field order — with `quota` written only when it is "unlimited",
+        // mirroring `GatewayConfig`'s skip_serializing_if. An off gateway
+        // renders no table at all (parses_the_module_rendered_shape).
+        let text = "version = 42\n\
+                    \n[[rules]]\nkind = \"service\"\nname = \"inference\"\n\
+                    \n[gateway]\nenabled = true\nquota = \"unlimited\"\n";
+        let p: VmPolicy = toml::from_str(text).unwrap();
+        let g = p.gateway.as_ref().expect("gateway");
+        assert!(g.enabled);
+        assert_eq!(g.quota, QuotaMode::Unlimited);
+        assert!(p.allows_service("inference"));
+        // The default quota renders nothing: absent parses back to limited.
+        let p: VmPolicy = toml::from_str(
+            "version = 1\n\n[[rules]]\nkind = \"service\"\nname = \"inference\"\n\n[gateway]\nenabled = true\n",
+        )
+        .unwrap();
+        let g = p.gateway.as_ref().expect("gateway");
+        assert!(g.enabled);
+        assert_eq!(g.quota, QuotaMode::Limited);
+    }
+
+    #[test]
     fn parses_the_module_rendered_shape() {
         let text = "# provenance comment\nversion = 42\n\
                     \n[[rules]]\nkind = \"ip\"\ncidr = \"10.0.2.99\"\nports = \"8099\"\nproto = \"tcp\"\n\

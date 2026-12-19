@@ -69,13 +69,18 @@ let
   providerOptionNames = builtins.filter (o: o != "_module") (
     builtins.attrNames (moduleEval.options.sodabox.providers.type.getSubOptions [ ])
   );
+  # The gateway submodule's own surface, the same way.
+  gatewayOptionNames = builtins.filter (o: o != "_module") (
+    builtins.attrNames (
+      (moduleEval.options.sodabox.vms.type.getSubOptions [ ]).gateway.type.getSubOptions [ ]
+    )
+  );
 
   surfaceAssertions =
     let
-      # Later commits (ADR-0022): the gateway/model-alias policy options and
-      # autoStart units. Their per-VM options must not exist yet.
+      # Later commits (ADR-0022): the model-alias table and autoStart
+      # units. Their per-VM options must not exist yet.
       deferred = [
-        "gateway"
         "autoStart"
       ];
       # The resources + guest subset commit 1 renders.
@@ -101,6 +106,10 @@ let
         "baseUrl"
         "description"
       ];
+      # The gateway surface this commit renders (ADR-0020/0022).
+      commit4 = [
+        "gateway"
+      ];
     in
     [
       {
@@ -114,6 +123,20 @@ let
       {
         assertion = builtins.all (o: builtins.elem o vmOptionNames) commit2;
         message = "sodabox.vms.<name> lost its policy option: ${toString vmOptionNames}";
+      }
+      {
+        assertion = builtins.all (o: builtins.elem o vmOptionNames) commit4;
+        message = "sodabox.vms.<name> lost its gateway option: ${toString vmOptionNames}";
+      }
+      {
+        # `models` joins this submodule in a later commit; until then the
+        # surface is exactly the settings half of `[gateway]`.
+        assertion =
+          gatewayOptionNames == [
+            "enable"
+            "quota"
+          ];
+        message = "sodabox.vms.<name>.gateway must expose exactly enable+quota (models is a later commit): ${toString gatewayOptionNames}";
       }
       {
         assertion = moduleEval.options.sodabox ? providers;
@@ -317,6 +340,48 @@ let
       ];
     }
   ];
+  # Dead gateway shapes (ADR-0020/0022): the rebuild fails on them
+  # instead of rendering a gateway that can never serve.
+  badGateways = [
+    {
+      why = "an enabled gateway no service rule lets the guest reach";
+      gateway.enable = true;
+      rules = [ ];
+    }
+    {
+      why = "a quota for a gateway that is off";
+      gateway.quota = "unlimited";
+      rules = [
+        {
+          kind = "service";
+          name = "inference";
+        }
+      ];
+    }
+    {
+      why = "unknown quota mode";
+      gateway = {
+        enable = true;
+        quota = "bogus";
+      };
+      rules = [
+        {
+          kind = "service";
+          name = "inference";
+        }
+      ];
+    }
+    {
+      why = "enable is not a boolean";
+      gateway.enable = "yes";
+      rules = [
+        {
+          kind = "service";
+          name = "inference";
+        }
+      ];
+    }
+  ];
   badPolicyRenders = map (
     bad:
     let
@@ -341,6 +406,28 @@ let
       ok = builtins.tryEval eval.config.environment.etc."sodabox/vms/bad/policy.toml".source;
     }
   ) badPolicies;
+  badGatewayRenders = map (
+    bad:
+    let
+      eval = import "${nixpkgs}/nixos/lib/eval-config.nix" {
+        system = pkgs.stdenv.hostPlatform.system;
+        modules = [
+          module
+          {
+            sodabox.vms.bad = {
+              user = "alice";
+              gateway = bad.gateway;
+              policy.rules = bad.rules;
+            };
+          }
+        ];
+      };
+    in
+    {
+      inherit (bad) why;
+      ok = builtins.tryEval eval.config.environment.etc."sodabox/vms/bad/policy.toml".source;
+    }
+  ) badGateways;
   badAssertions =
     (map (bad: {
       assertion = !bad.ok.success;
@@ -349,7 +436,11 @@ let
     ++ (map (bad: {
       assertion = !bad.ok.success;
       message = "sodabox.vms.bad.policy must fail the rebuild (${bad.why})";
-    }) badPolicyRenders);
+    }) badPolicyRenders)
+    ++ (map (bad: {
+      assertion = !bad.ok.success;
+      message = "sodabox.vms.bad.gateway must fail the rebuild (${bad.why})";
+    }) badGatewayRenders);
 in
 {
   name = "sodabox-module-render";
@@ -414,6 +505,22 @@ in
         };
         # Everything but the required user is default.
         beta.user = "bob";
+        # The gateway surface (ADR-0020/0022): `enable` + the VM-wide
+        # `quota`, rendered into `[gateway]` — with the `service` rule the
+        # guest needs to reach it. `models` is a later commit.
+        gwd = {
+          user = "alice";
+          gateway = {
+            enable = true;
+            quota = "unlimited";
+          };
+          policy.rules = [
+            {
+              kind = "service";
+              name = "inference";
+            }
+          ];
+        };
         # `B`/`iB`-suffixed sizes, as `storage::parse_size` writes and reads
         # them: the module's validation must strip the suffix exactly like
         # the CLI does, and the definition carries the sizes as-is.
@@ -490,6 +597,12 @@ in
                 "/etc/sodabox/vms/gamma/guest/configuration.nix",
                 "/etc/sodabox/vms/gamma/guest/nixpkgs",
                 "/etc/sodabox/vms/gamma/policy.toml",
+                "/etc/sodabox/vms/gwd",
+                "/etc/sodabox/vms/gwd/definition.toml",
+                "/etc/sodabox/vms/gwd/guest",
+                "/etc/sodabox/vms/gwd/guest/configuration.nix",
+                "/etc/sodabox/vms/gwd/guest/nixpkgs",
+                "/etc/sodabox/vms/gwd/policy.toml",
             ]) + "\n"
             assert listing == expected, listing
 
@@ -629,6 +742,23 @@ in
                 machine.succeed("cat /etc/sodabox/vms/beta/policy.toml"),
                 "",
             )
+            # The gateway half (ADR-0020/0022): `[gateway]` between the
+            # rules and the blocklist — `VmPolicy`'s field order — with
+            # `quota` written only when it is "unlimited", mirroring
+            # `GatewayConfig`'s skip_serializing_if. The Rust side of the
+            # same contract: parses_the_module_rendered_gateway_shape.
+            expected_gwd_body = (
+                '\n[[rules]]\n'
+                'kind = "service"\n'
+                'name = "inference"\n'
+                '\n[gateway]\n'
+                'enabled = true\n'
+                'quota = "unlimited"\n'
+            )
+            check_policy(
+                machine.succeed("cat /etc/sodabox/vms/gwd/policy.toml"),
+                expected_gwd_body,
+            )
 
         with subtest("the guest configuration is generated from the definition"):
             conf = machine.succeed("cat /etc/sodabox/vms/agent/guest/configuration.nix")
@@ -655,12 +785,12 @@ in
         with subtest("everything is a symlink into the store"):
             # /etc/<path> → /etc/static/<path> → the store (NixOS's classic
             # indirection), so resolve the whole chain.
-            for vm in ["agent", "beta", "gamma"]:
+            for vm in ["agent", "beta", "gamma", "gwd"]:
                 for f in ["definition.toml", "policy.toml", "guest/configuration.nix"]:
                     target = machine.succeed(
                         "readlink -f /etc/sodabox/vms/{}/{}".format(vm, f)).strip()
                     assert target.startswith("/nix/store/"), (vm, f, target)
-            for vm in ["agent", "beta", "gamma"]:
+            for vm in ["agent", "beta", "gamma", "gwd"]:
                 pin = machine.succeed(
                     "readlink -f /etc/sodabox/vms/{}/guest/nixpkgs".format(vm)).strip()
                 assert pin.startswith("/nix/store/"), (vm, pin)

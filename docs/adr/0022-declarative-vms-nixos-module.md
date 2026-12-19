@@ -24,6 +24,17 @@
   a declared VM resolves its providers from there and, for now, from
   nowhere else; user VMs keep their own dir; `soda provider ls` marks
   provenance `host`/`user`.
+- **Implemented (2026-12-19):** the declared gateway —
+  `sodabox.vms.<name>.gateway` (`enable`, `quota`) renders `[gateway]`
+  into the base policy: the guest reaches an enabled gateway through its
+  `service` rule for `inference`, and the runtime gateway/model verbs
+  stay refused (base-only, see below). The rebuild fails on the two
+  dead shapes instead of rendering them: a `quota` without `enable`, and
+  an `enable` without the service rule — nothing could ever reach that
+  gateway, and a declared VM has no interactive start-time note to say
+  so (`soda gateway enable` prints one for user VMs).
+  `gateway.models` — the alias table, cross-checked against
+  `sodabox.providers` — and `autoStart` are still later commits.
 - **Date:** 2026-12-12
 - **Deciders:** Project team
 - **Supersedes / Superseded by:** — (amends [ADR-0010](0010-packaging-and-rootless.md) and

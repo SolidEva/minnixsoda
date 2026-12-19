@@ -1398,7 +1398,7 @@ fn policy_push(vm: String) -> anyhow::Result<()> {
 }
 
 /// Whether `vm` is declared in the host config (ADR-0022).
-fn is_declared(vm: &str) -> anyhow::Result<bool> {
+pub(crate) fn is_declared(vm: &str) -> anyhow::Result<bool> {
     use sodabox_common::definition::VmDefinition;
     Ok(VmDefinition::declared(vm)
         .map_err(|e| anyhow::anyhow!(e))?

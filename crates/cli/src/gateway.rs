@@ -326,7 +326,14 @@ pub fn model(action: ModelAction) -> anyhow::Result<()> {
             let vm = resolve_vm(vm)?;
             let policy = VmPolicy::load(&vm)?;
             if policy.models.is_empty() {
-                println!("'{vm}' has no model aliases (add one with `soda model add`)");
+                // A declared VM's aliases come from the host config
+                // (ADR-0022) — and `soda model add` is refused for one,
+                // so the user-VM hint would point at a dead end.
+                if crate::is_declared(&vm)? {
+                    println!("'{vm}' has no model aliases");
+                } else {
+                    println!("'{vm}' has no model aliases (add one with `soda model add`)");
+                }
                 return Ok(());
             }
             for m in &policy.models {

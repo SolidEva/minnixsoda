@@ -18,7 +18,8 @@
 #                            whole policy of a declared VM for now: the runtime
 #                            editing verbs are refused with a pointer here,
 #                            and `soda policy push` applies a new base to a
-#                            running VM
+#                            running VM. `[gateway]` (ADR-0020) renders from
+#                            sodabox.vms.<name>.gateway when it is enabled
 #   guest/configuration.nix  generated from `packages` + `extraConfig`, with
 #                            the hostname derived from the VM name
 #   guest/nixpkgs            a symlink to the pinned nixpkgs source
@@ -27,15 +28,15 @@
 #                            sodabox.providers.<name>, byte-compatible with
 #                            ProviderSpec (crates/common/src/provider.rs)
 #
-# Providers and policy are rendered because the CLI reads them (ADR-0022
-# commits 2 and 3): a VM declared here resolves its model aliases' providers
-# from /etc/sodabox/providers/ — and, for now, from nowhere else — and its
-# policy from the rendered policy.toml alone, while user VMs keep using only
-# their own dirs, exactly as before; `soda provider ls` marks which is which,
-# and `soda policy show` prints a declared VM's base with its provenance.
-# `gateway`/`models` policy options and `autoStart` units are later commits,
-# so their options deliberately do not exist yet; adding them later is
-# non-breaking.
+# Providers, policy and the gateway are rendered because the CLI reads
+# them (ADR-0022 commits 2–4): a VM declared here resolves its model
+# aliases' providers from /etc/sodabox/providers/ — and, for now, from
+# nowhere else — and its policy from the rendered policy.toml alone,
+# while user VMs keep using only their own dirs, exactly as before;
+# `soda provider ls` marks which is which, and `soda policy show` prints
+# a declared VM's base with its provenance. `gateway.models` (the alias
+# table) and `autoStart` units are later commits, so their options
+# deliberately do not exist yet; adding them later is non-breaking.
 #
 # Import it from a flake:
 #   inputs.sodabox.url = "github:mguentner/sodabox";
@@ -811,6 +812,35 @@ let
         + opt "proto"
     );
 
+  # `[gateway]` (ADR-0020) — the settings half of the gateway config,
+  # rendered in `VmPolicy`'s field order: after the rules, before the
+  # blocklist. An off gateway renders nothing — `enabled = false` is the
+  # parse default — and `quota` mirrors `GatewayConfig`'s
+  # skip_serializing_if: only "unlimited" is ever written. Both dead
+  # shapes fail the rebuild instead: a quota for a gateway that is off,
+  # and an enabled gateway no rule lets the guest reach — for a user VM
+  # `soda gateway enable` prints a note about the missing service rule,
+  # and a declared VM has no interactive moment to note it at.
+  renderGateway =
+    opt: gateway: rules:
+    let
+      err = msg: throw "sodabox.${opt}: ${msg}";
+      reachable = builtins.any (r: r.kind == "service" && r.name == "inference") rules;
+    in
+    lib.throwIf (gateway.quota != "limited" && !gateway.enable)
+      (err "quota = \"${gateway.quota}\" while enable is false — turn the gateway on or drop quota")
+      (
+        lib.throwIf (gateway.enable && !reachable)
+          (err "the enabled gateway is unreachable — the guest needs a `service` rule for `inference` in policy.rules; add { kind = \"service\"; name = \"inference\"; } or drop enable")
+          (
+            if gateway.enable then
+              "\n[gateway]\nenabled = true\n"
+              + lib.optionalString (gateway.quota == "unlimited") "quota = \"unlimited\"\n"
+            else
+              ""
+          )
+      );
+
   # `<definitions root>/vms/<name>/policy.toml` — the base policy
   # (ADR-0006/0022), byte-compatible with `VmPolicy`'s serde shape
   # (crates/common/src/policy.rs): `version`, then one `[[rules]]` table per
@@ -830,7 +860,12 @@ let
       # so a bad rule fails the rebuild, not the first connection.
       rules = map (validateRule "${opt}.rules") vm.policy.rules;
       blocklist = map (validateBlocklistEntry "${opt}.blocklist") vm.policy.blocklist;
-      body = lib.concatMapStrings renderRule rules + lib.concatMapStrings renderBlocklistEntry blocklist;
+      # `VmPolicy`'s field order — rules, `[gateway]`, blocklist — so the
+      # render is byte-compatible with what the Rust side writes.
+      body =
+        lib.concatMapStrings renderRule rules
+        + renderGateway "vms.${name}.gateway" vm.gateway rules
+        + lib.concatMapStrings renderBlocklistEntry blocklist;
     in
     builtins.seq (policyVersion body) (
       ''
@@ -846,8 +881,8 @@ let
     );
 
   # The per-VM option surface — the resources + guest subset (commit 1)
-  # plus the base policy (ADR-0022). gateway/autoStart are later commits;
-  # they are absent on purpose so that adding them is non-breaking.
+  # plus the base policy and the gateway (ADR-0022). autoStart is a later
+  # commit; it is absent on purpose so that adding it is non-breaking.
   vmOptions = {
     options = {
       user = lib.mkOption {
@@ -948,6 +983,20 @@ let
           a pointer here, and user VMs keep their own editable
           `policy.toml`, unchanged. An empty policy is a declared
           deny-by-default, not a missing file.
+        '';
+      };
+
+      gateway = lib.mkOption {
+        type = lib.types.submodule gatewayOptions;
+        default = { };
+        description = ''
+          The inference gateway's settings (ADR-0020), rendered into the
+          base policy's `[gateway]` table: `enable` is what `soda gateway
+          enable` writes for a user VM, and it needs a `service` rule for
+          `inference` in policy.rules — without one the rebuild fails,
+          because nothing could ever reach the gateway. The runtime
+          gateway verbs stay refused for a declared VM (see policy);
+          `models` is a later commit.
         '';
       };
     };
@@ -1086,6 +1135,38 @@ let
           The blocklist (ADR-0021): what is refused without asking. An
           entry only answers a request no rule covers, so an allow rule
           wins over it.
+        '';
+      };
+    };
+  };
+
+  # The gateway option surface — the settings half of `[gateway]`
+  # (ADR-0020/0022): the two fields `GatewayConfig` owns. `models` is a
+  # later commit and will join this same submodule.
+  gatewayOptions = {
+    options = {
+      enable = lib.mkOption {
+        type = lib.types.bool;
+        default = false;
+        description = ''
+          Switch the inference gateway on for this VM. Configuring it
+          does not grant access — the guest also needs a `service` rule
+          for `inference` in policy.rules, and without one the rebuild
+          fails rather than rendering a gateway nothing can reach.
+        '';
+      };
+
+      quota = lib.mkOption {
+        type = lib.types.enum [
+          "limited"
+          "unlimited"
+        ];
+        default = "limited";
+        description = ''
+          The VM-wide quota mode: `unlimited` turns the quota off for
+          every alias (`quota unlimited` for a user VM). It only means
+          something with `enable` — the rebuild fails on a quota for a
+          gateway that is off.
         '';
       };
     };

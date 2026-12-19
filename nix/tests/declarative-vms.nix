@@ -1,9 +1,12 @@
 # E2E test for VMs declared in the host config (ADR-0022, chunk 9): the NixOS
 # module renders a VM for an unprivileged user, and the *unchanged* rootless
 # CLI sees and boots it. This is the ADR's test paragraph minus its
-# gateway/autoStart clauses, plus the host-declared provider's CLI visibility
-# (the gateway-side provider resolution is inference-gateway's to check) and
-# the declared egress policy end to end:
+# autoStart clause, plus the host-declared provider's CLI visibility (the
+# gateway-side provider resolution is inference-gateway's to check), the
+# declared egress policy end to end, and the declared gateway (ADR-0020): a
+# second declared VM switches it on from the host config, the guest reaches
+# it, and the runtime gateway/model verbs are refused — while a data-dir
+# poison that switches the gateway on is ignored like the egress half:
 #
 #   1. the machine declares a VM via the module for user `alice`;
 #   2. `soda ls` shows it before any start (declared-never-started);
@@ -78,20 +81,30 @@ let
   # netns and unreachable-by-accident in the guest's).
   policyTarget = "10.0.2.99";
 
-  # A data-dir policy the declared VM must not read: allows everything. If
-  # the start path consulted it, the blocked probe below would connect.
+  # A data-dir policy the declared VM must not read: allows everything —
+  # and switches the gateway on with an alias of its own, so the probes
+  # below prove the gateway half is dead the same way the egress half is.
   poisonPolicy = pkgs.writeText "policy.toml" ''
     version = 1
 
     [[rules]]
     kind = "ip"
     cidr = "0.0.0.0/0"
+
+    [gateway]
+    enabled = true
+
+    [[models]]
+    alias = "poison"
+    provider = "example"
+    model = "poison-model"
   '';
 
   # The stand-in guest, prebuilt like persist-modes' (the test VM has no
-  # network; see the header).
+  # network; see the header). Layered with curl: the gateway subtests call
+  # the gateway from inside the guest, the way a client would.
   guest = import ../guest/mkGuest.nix {
-    guestDir = ./guest;
+    guestDir = ./guest-curl;
     system = pkgs.stdenv.hostPlatform.system;
     nixpkgs = nixpkgs.outPath;
   };
@@ -155,6 +168,21 @@ in
       };
     };
 
+    # A second declared VM with its gateway on (ADR-0020/0022): the
+    # `[gateway]` half of the base policy, proven end to end below — the
+    # guest reaches it, there are no aliases to serve yet (models is a
+    # later commit), and the runtime gateway/model verbs are refused.
+    # Same stand-in guest and sizes as agent's.
+    sodabox.vms.gwd = vmConfig // {
+      policy.rules = [
+        {
+          kind = "service";
+          name = "inference";
+        }
+      ];
+      gateway.enable = true;
+    };
+
     # A host-declared provider (ADR-0022): the bytes are module-render's;
     # this test pins that the *CLI* sees the host declaration — `provider
     # ls` marks it `host`, `provider show` resolves it — and that a
@@ -216,6 +244,9 @@ in
   };
 
   testScript = ''
+    import json
+    import shlex
+
     VM = "agent"
     D = "/home/alice/.local/share/sodabox"
     VMDIR = f"{D}/{VM}"
@@ -240,6 +271,24 @@ in
 
     def guest(cmd):
         return machine.succeed(f"sb ssh {VM} -- '{cmd}'")
+
+    def guest_vm(vm, cmd):
+        return machine.succeed(f"sb ssh {vm} -- {shlex.quote(cmd)}")
+
+    # The declared gateway, called from inside the guest the way a client
+    # would (ADR-0020): the reserved name resolves only through the
+    # proxy's DNS. Returns (status, response text).
+    GW_URL = "http://inference.sodabox.internal"
+
+    def gw_request(vm, path, body):
+        out = guest_vm(
+            vm,
+            "curl -sS -m 20 -o /tmp/resp -w '%{http_code}'"
+            " -H 'content-type: application/json'"
+            f" -d {shlex.quote(json.dumps(body))} {GW_URL}{path}; echo; cat /tmp/resp",
+        )
+        status, _, text = out.partition("\n")
+        return int(status), text
 
     # The egress-probe target: an address the script assigns to the machine
     # itself; the proxy dials allowed flows from the host netns, so a
@@ -399,6 +448,45 @@ in
         start()
         egress(8098, False)
         egress(8099, True)
+        # The poison's gateway half is dead the same way: the base leaves
+        # agent's gateway off, so the reserved address answers nothing —
+        # and the poison's model alias never shows in a listing.
+        out = machine.fail(
+            "sb ssh agent -- 'curl -sS -m 20 http://inference.sodabox.internal/' 2>&1"
+        )
+        assert "sodabox inference gateway" not in out, out
+        listing = machine.succeed("sb model ls --vm agent")
+        assert "'agent' has no model aliases" in listing, listing
+        assert "soda model add" not in listing, listing
+
+    with subtest("a declared VM's gateway comes from the host config"):
+        # gwd's base switches the gateway on with the service rule; the
+        # guest reaches it and gets its greeting — with no aliases yet
+        # (models is a later commit), an unknown model is the gateway's
+        # own refusal, never a dial-out. The runtime verbs stay refused:
+        # the base owns the settings (ADR-0022).
+        pol = machine.succeed("cat /etc/sodabox/vms/gwd/policy.toml")
+        assert "[gateway]" in pol and "enabled = true" in pol, pol
+        machine.succeed("sb start gwd --net >/tmp/start-gwd.log 2>&1")
+        machine.wait_until_succeeds("sb ssh gwd -- true", timeout=900)
+        out = guest_vm("gwd", f"curl -sS -m 20 {GW_URL}/")
+        assert "sodabox inference gateway" in out, out
+        listing = machine.succeed("sb model ls --vm gwd")
+        assert "'gwd' has no model aliases" in listing, listing
+        assert "soda model add" not in listing, listing
+        status, text = gw_request("gwd", "/api/chat", {"model": "nope", "messages": []})
+        assert status == 404, (status, text)
+        assert "no such alias" in text, text
+        out = machine.fail("sb gateway disable --vm gwd 2>&1")
+        assert "is declared in the host config" in out, out
+        assert "sodabox.vms.gwd.policy" in out, out
+        out = machine.fail("sb model add nope example/nope --vm gwd 2>&1")
+        assert "is declared in the host config" in out, out
+        machine.succeed("sb stop gwd")
+        machine.wait_until_succeeds(
+            "flock -n /home/alice/.local/share/sodabox/gwd/data.img.lock true",
+            timeout=300,
+        )
 
     with subtest("a host-config change applies at the next start, state survives"):
         # `nixos-rebuild switch` to the resized generation: activating it is
