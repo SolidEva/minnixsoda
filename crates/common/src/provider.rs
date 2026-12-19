@@ -117,9 +117,10 @@ impl Provenance {
         match VmDefinition::declared(vm) {
             Ok(Some(_)) => Ok(Provenance::Host),
             Ok(None) => Ok(Provenance::User),
-            Err(e) => Err(format!(
-                "checking whether '{vm}' is declared in the host config: {e}"
-            )),
+            // `declared` errors only when a definition exists but does not
+            // load, so name that: the message is printed as-is by the
+            // warnings and composed into the gateway's "unavailable" line.
+            Err(e) => Err(format!("the definition of '{vm}' does not load: {e}")),
         }
     }
 }
@@ -464,10 +465,13 @@ name = \"agent\"\nuser = \"alice\"\ncpus = 1\nmem = \"2048M\"\ndisk = \"8G\"\npe
         std::fs::write(base.join("config/sodabox/providers/p.toml"), USER_FILE).unwrap();
 
         let err = Provenance::for_vm("agent").unwrap_err();
-        assert!(err.contains("declared in the host config"), "{err}");
+        assert!(
+            err.contains("the definition of 'agent' does not load"),
+            "{err}"
+        );
         assert!(Provider::load_for_vm("agent", "p")
             .unwrap_err()
-            .contains("declared"));
+            .contains("does not load"));
         let _ = crate::paths::remove_dir_quiet(&base);
     }
 

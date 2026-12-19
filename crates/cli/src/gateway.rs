@@ -130,11 +130,18 @@ pub fn warn_conflicts(profile: &str, report: &MergeReport) {
 /// file the VM's gateway would not read — and the hint says where the file
 /// belongs: a declared VM's providers come from the host config (ADR-0022),
 /// a user VM's from its own config dir.
+///
+/// A definition that exists but does not load never gets this far in
+/// practice — `create` and the policy-verbs gate refuse it loudly first —
+/// but this is a `pub` helper, and a skipped check must not read as "all
+/// providers present", so that branch warns too.
 pub fn warn_missing_providers(vm: &str, policy: &VmPolicy) {
-    // A definition that exists but does not load is not this warning's to
-    // report — the VM will not start — so stay quiet rather than guess.
-    let Ok(provenance) = Provenance::for_vm(vm) else {
-        return;
+    let provenance = match Provenance::for_vm(vm) {
+        Ok(provenance) => provenance,
+        Err(e) => {
+            println!("warning: provider availability for '{vm}' was not checked: {e}");
+            return;
+        }
     };
     let mut missing: Vec<&str> = policy
         .models

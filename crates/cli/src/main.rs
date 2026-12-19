@@ -1064,8 +1064,11 @@ pub(crate) fn refuse_declared_policy_edit(vm: &str) -> anyhow::Result<()> {
              for declared VMs yet"
         ),
         Ok(None) => Ok(()),
+        // `declared` errors only when a definition exists but does not load —
+        // the same wording `Provenance::for_vm` uses, so the two never
+        // disagree.
         Err(e) => Err(anyhow::anyhow!(
-            "checking whether '{vm}' is declared in the host config: {e}"
+            "the definition of '{vm}' does not load: {e}"
         )),
     }
 }
