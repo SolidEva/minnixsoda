@@ -955,18 +955,13 @@ let
       + body
     );
 
-  # The per-VM option surface — the resources + guest subset (commit 1)
-  # plus the base policy and the gateway (ADR-0022). autoStart is a later
-  # commit; it is absent on purpose so that adding it is non-breaking.
   vmOptions = {
     options = {
       user = lib.mkOption {
         type = lib.types.nonEmptyStr;
         description = ''
-          The unprivileged user the VM belongs to and runs as (required).
-          The module does not manage users: this one must exist
-          (users.users), and nothing adds it to the kvm group —
-          `soda preflight` still applies (ADR-0010/0022).
+          The unprivileged user the VM belongs to.
+          The module does not create this user.
         '';
       };
 
@@ -980,24 +975,21 @@ let
         type = lib.types.str;
         default = "2048M";
         description = ''
-          Guest RAM, in the CLI's size vocabulary, rendered as-is into the
-          definition (`soda create --mem` default; a bare number is MiB).
+          Guest RAM. a bare number is MiB.
         '';
       };
 
       disk = lib.mkOption {
         type = lib.types.str;
         default = "8G";
-        description = "Data disk size, sparse (ADR-0008) — `soda create --disk` default.";
+        description = "Data disk size, sparse. `soda create --disk`";
       };
 
       homeDisk = lib.mkOption {
         type = lib.types.nullOr lib.types.str;
-        default = null;
+        default = "1G";
         description = ''
-          Home disk size (ADR-0014). Unset means the CLI default (1G), and
-          the key is omitted from the definition — the same contract as
-          `create --home-disk`.
+          Home disk size. `soda create --home-disk`.
         '';
       };
 
@@ -1008,7 +1000,7 @@ let
           "none"
         ];
         default = "full";
-        description = "What survives a stop (ADR-0014) — `soda create --persist` vocabulary.";
+        description = "What survives a `soda stop`. `soda create --persist`";
       };
 
       nixpkgs = lib.mkOption {
@@ -1020,10 +1012,7 @@ let
         description = ''
           The nixpkgs the guest is built against: a path, a store-path
           string, or a flake input (its outPath). Defaults to the host's
-          own pkgs.path, so one pin moves host and guests together; pin it
-          per VM to run a guest on stable while the host tracks unstable
-          (ADR-0022).
-        '';
+          own pkgs.path'';
       };
 
       packages = lib.mkOption {
@@ -1040,9 +1029,11 @@ let
         default = { };
         description = ''
           Raw guest NixOS configuration, rendered as-is into the generated
-          configuration.nix. Plain data only (attrsets, lists, strings,
+          configuration.nix. Plain data and only (attrsets, lists, strings,
           numbers, booleans, derivations) — a lambda cannot be rendered
-          into a file. The module owns networking.hostName (from the VM
+          into a file. Use `imports = [ ] for larger configuration`.
+
+          The module owns networking.hostName (from the VM
           name) and environment.systemPackages (the packages option).
         '';
       };
@@ -1051,13 +1042,11 @@ let
         type = lib.types.submodule policyOptions;
         default = { };
         description = ''
-          The VM's egress policy (ADR-0006), rendered read-only as the
-          base `policy.toml` next to the definition (ADR-0022) — the whole
-          policy of a declared VM for now: the runtime editing verbs
+          The VM's egress policy, rendered read-only as the
+          base `policy.toml`. the runtime editing verbs
           (`soda allow`, `policy edit`, TUI approvals, …) are refused with
-          a pointer here, and user VMs keep their own editable
-          `policy.toml`, unchanged. An empty policy is a declared
-          deny-by-default, not a missing file.
+          a pointer here. An empty policy is a declared
+          deny-by-default.
         '';
       };
 
@@ -1065,9 +1054,8 @@ let
         type = lib.types.submodule gatewayOptions;
         default = { };
         description = ''
-          The inference gateway (ADR-0020), rendered into the base
-          policy: `enable` is what `soda gateway enable` writes for a
-          user VM, and it needs a `service` rule for `inference` in
+          The inference gateway. `enable` is what `soda gateway enable`
+           writes for a user VM, and it needs a `service` rule for `inference` in
           policy.rules — without one the rebuild fails, because nothing
           could ever reach the gateway. `models` is the alias table —
           what `soda model add` writes for a user VM, with every
@@ -1079,9 +1067,6 @@ let
     };
   };
 
-  # One `[[rules]]` entry (ADR-0006). The `kind` picks which fields the
-  # rule carries, mirroring the CLI's rule vocabulary exactly; a field the
-  # kind does not take fails the rebuild rather than being dropped.
   ruleOptions = {
     options = {
       kind = lib.mkOption {
@@ -1093,8 +1078,8 @@ let
         ];
         description = ''
           `ip` permits a static address/CIDR; `domain` also permits the
-          name's resolution and its resolved IPs (ADR-0005); `resolve`
-          permits the resolution alone (ADR-0021); `service` grants access
+          name's resolution and its resolved IPs; `resolve`
+          permits the resolution alone; `service` grants access
           to a service sodabox itself offers the guest (`inference`).
         '';
       };
@@ -1141,9 +1126,6 @@ let
     };
   };
 
-  # One `[[blocklist]]` entry (ADR-0021): what never gets asked about —
-  # an entry only answers a request no rule covers, so an allow rule wins
-  # over it. A domain entry's scope defaults to `exact`, unlike a rule's.
   blocklistEntryOptions = {
     options = {
       kind = lib.mkOption {
@@ -1190,18 +1172,13 @@ let
     };
   };
 
-  # The per-VM policy option (ADR-0006/0022): the allowlist and the
-  # blocklist, in the same vocabulary `soda allow`/`block` write. The
-  # gateway and its model aliases live in their own option (see
-  # `gatewayOptions`) — the settings `soda gateway enable` and
-  # `soda model add` would write for a user VM.
   policyOptions = {
     options = {
       rules = lib.mkOption {
         type = lib.types.listOf (lib.types.submodule ruleOptions);
         default = [ ];
         description = ''
-          The allowlist (ADR-0006): what the guest may reach. Validated
+          The allowlist: what the guest may reach. Validated
           with the same parsers the proxy compiles rules with, so a rule
           the proxy would refuse fails the rebuild.
         '';
@@ -1211,7 +1188,7 @@ let
         type = lib.types.listOf (lib.types.submodule blocklistEntryOptions);
         default = [ ];
         description = ''
-          The blocklist (ADR-0021): what is refused without asking. An
+          The blocklist: what is refused without asking. An
           entry only answers a request no rule covers, so an allow rule
           wins over it.
         '';
@@ -1219,9 +1196,6 @@ let
     };
   };
 
-  # The gateway option surface (ADR-0020/0022): the settings `GatewayConfig`
-  # owns (`enable`, the VM-wide `quota`) plus the `[[models]]` alias table
-  # `soda model add` writes for a user VM.
   gatewayOptions = {
     options = {
       enable = lib.mkOption {
@@ -1253,28 +1227,18 @@ let
         type = lib.types.listOf (lib.types.submodule modelOptions);
         default = [ ];
         description = ''
-          The alias table (ADR-0020): what the guest sends as `model`, and
-          which provider and upstream model it stands for. Rendered into
-          the base policy's `[[models]]` — the aliases are also the
-          allowlist of models, so a name without one is rejected. Each
-          `provider` must be declared in sodabox.providers: a declared VM
-          resolves its providers from the host config only, and the
-          rebuild fails on one it could never resolve.
-        '';
+          The model table: what the guest sends as `model`, and
+          which provider and upstream model it stands for.'';
       };
     };
   };
 
-  # One `[[models]]` entry — the `ModelAlias` subset the host config can
-  # own (ADR-0020/0022): the alias the guest sends, the provider file that
-  # says how to reach the upstream, the upstream model's name, and the
-  # quota knobs `soda model add`/`quota unlimited` would write.
   modelOptions = {
     options = {
       alias = lib.mkOption {
         type = lib.types.str;
         description = ''
-          The name the guest sends as `model`, e.g. foo:13b — matched
+          The name the guest sends as `model`, e.g. foo123 — matched
           exactly, so it must be printable without whitespace, and at
           most 128 bytes.
         '';
@@ -1283,11 +1247,7 @@ let
       provider = lib.mkOption {
         type = lib.types.str;
         description = ''
-          A provider declared in sodabox.providers — a declared VM
-          resolves providers from the host config only (ADR-0022), so a
-          name that exists only in the user's dir fails the rebuild
-          instead of failing every request.
-        '';
+          A provider declared in sodabox.providers'';
       };
 
       model = lib.mkOption {
@@ -1296,8 +1256,6 @@ let
       };
 
       initialQuota = lib.mkOption {
-        # Nix integers cap below u64::MAX, so every value this accepts
-        # fits the field the gateway parses it into.
         type = lib.types.nullOr lib.types.ints.unsigned;
         default = null;
         description = ''
@@ -1316,20 +1274,12 @@ let
         default = null;
         description = ''
           `unlimited` stops metering this alias alone (`quota
-          unlimited <alias>` for a user VM). `limited` is the default
-          everywhere — and a no-op here, since the VM-wide mode can only
-          be turned off per alias — so the rebuild fails on it instead
-          of rendering a setting that does nothing.
+          unlimited <alias>` for a user VM).
         '';
       };
     };
   };
 
-  # The per-provider option surface — the `ProviderSpec` subset the host
-  # config can own (ADR-0022): the *how* (endpoint, API kind, credential
-  # reference). `auth` is `command` or `env` — there is deliberately no
-  # option for a literal key, so nothing tempts a credential into the
-  # store or the host config.
   authOptions = {
     options = {
       header = lib.mkOption {
@@ -1358,9 +1308,8 @@ let
         default = null;
         description = ''
           A command whose trimmed stdout is the credential, e.g.
-          `[ "pass" "show" "llm/mistral" ]`. It runs as the VM's
-          unprivileged user when the gateway first needs the credential;
-          sodabox stores no secret itself.
+          `[ "pass" "show" "llm/mistral" ]`.
+          Sodabox stores no secret itself.
         '';
       };
 
@@ -1368,7 +1317,7 @@ let
         type = lib.types.nullOr lib.types.str;
         default = null;
         description = ''
-          An environment variable of the supervisor that holds the
+          An environment variable of the host that holds the
           credential.
         '';
       };
@@ -1435,29 +1384,23 @@ in
       type = lib.types.attrsOf (lib.types.submodule vmOptions);
       default = { };
       description = ''
-        VMs declared in the host configuration (ADR-0022). Each renders a
-        read-only definition under /etc/sodabox/vms/<name>/ that the
-        unchanged rootless CLI picks up: `soda ls` labels it `declared`,
-        `soda create` refuses the name, and the first `soda start <name>`
-        materializes its state in the declared user's XDG dirs. Mutable
-        state never leaves the data dir; `nixos-rebuild switch` never
-        touches a running VM — the new generation is picked up at the next
-        `start`.
-      '';
+        VMs declared in the host configuration. Each renders a
+        read-only definition under /etc/sodabox/vms/<name>/
+        `soda ls` labels it `declared`,
+        The first `soda start <name>` materializes its state in the
+        user's ~/.config/sodabox dirs. `nixos-rebuild switch` never
+        does not restart a running VM.'';
     };
 
     providers = lib.mkOption {
       type = lib.types.attrsOf (lib.types.submodule providerOptions);
       default = { };
       description = ''
-        Host-wide inference providers (ADR-0020), declared in the host
-        configuration (ADR-0022) and rendered read-only under
+        Host-wide inference providers, declared in the host
+        configuration and rendered read-only under
         /etc/sodabox/providers/. A VM declared here (sodabox.vms)
-        resolves its model aliases' providers from there — for now it
-        does not fall back to the user's own providers dir — while user
-        VMs keep using only their own dir (unchanged). `soda provider ls`
-        marks each row host/user.
-      '';
+        resolves its model aliases' providers from here and not the providers
+        in the users ~/.config/sodabox/providers'';
     };
   };
 
