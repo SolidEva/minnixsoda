@@ -437,22 +437,16 @@ impl ListedVm {
 
 /// The merged VM listing behind `soda ls` and completions (ADR-0022: `soda ls`
 /// "merges the definitions root with the data root"): every VM the current
-/// user can address.
+/// user can address — a declared VM is host-wide, so it lists for every
+/// user, with its state in the running user's data dir.
 pub fn list_all() -> io::Result<Vec<ListedVm>> {
-    list_all_in(
-        &paths::vm_definitions_root(),
-        &paths::data_root(),
-        std::env::var("USER").ok().as_deref(),
-    )
+    list_all_in(&paths::vm_definitions_root(), &paths::data_root())
 }
 
-/// [`list_all`] against explicit roots and an explicit current user
-/// (hermetic; used by tests and the NixOS test fixture).
-pub fn list_all_in(vms: &Path, data: &Path, user: Option<&str>) -> io::Result<Vec<ListedVm>> {
-    let declared: Vec<_> = crate::definition::VmDefinition::list_in(vms)?
-        .into_iter()
-        .filter(|d| user == Some(d.user.as_str()))
-        .collect();
+/// [`list_all`] against explicit roots (hermetic; used by tests and the
+/// NixOS test fixture).
+pub fn list_all_in(vms: &Path, data: &Path) -> io::Result<Vec<ListedVm>> {
+    let declared = crate::definition::VmDefinition::list_in(vms)?;
     let metas = VmMeta::list_in(data)?;
 
     let mut out = Vec::new();
@@ -471,9 +465,9 @@ pub fn list_all_in(vms: &Path, data: &Path, user: Option<&str>) -> io::Result<Ve
         });
     }
     for m in &metas {
-        // Only *this user's* declarations merge. A meta named like another
-        // user's declared VM is this user's own VM (created before the name
-        // was declared, say) and stays one.
+        // A declaration owns its name host-wide: a meta of the same name is
+        // the declared VM's state (started at least once), never a user VM
+        // the declaration must leave alone.
         if declared.iter().any(|d| d.name == m.name) {
             continue;
         }
@@ -760,14 +754,14 @@ mod tests {
     }
 
     /// Render `<vms>/<name>/definition.toml` as the module would (ADR-0022):
-    /// 12 cpus / 4G mem / 8G disk / persist home, owned by `user`.
-    fn write_definition(vms: &Path, name: &str, user: &str) {
+    /// 12 cpus / 4G mem / 8G disk / persist home.
+    fn write_definition(vms: &Path, name: &str) {
         let dir = vms.join(name);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(
             dir.join("definition.toml"),
             format!(
-                "name = \"{name}\"\nuser = \"{user}\"\ncpus = 12\nmem = \"4G\"\n\
+                "name = \"{name}\"\ncpus = 12\nmem = \"4G\"\n\
                  disk = \"8G\"\npersist = \"home\"\n"
             ),
         )
@@ -777,14 +771,14 @@ mod tests {
     #[test]
     fn merge_shows_a_started_declaration_once_with_definition_shape() {
         let (vms, data) = merge_roots("once");
-        write_definition(&vms, "agent", "eva");
+        write_definition(&vms, "agent");
         // Started at least once — but with a shape that predates the
         // definition (1 cpu / 512M): the host config is authoritative, so
         // the row must carry the definition's resources (ADR-0022).
         write_vm(&data, "agent");
         write_vm(&data, "side");
 
-        let rows = list_all_in(&vms, &data, Some("eva")).unwrap();
+        let rows = list_all_in(&vms, &data).unwrap();
         let labels: Vec<_> = rows.iter().map(|r| r.source_label()).collect();
         assert_eq!(labels, ["declared", "user"]);
 
@@ -808,9 +802,9 @@ mod tests {
     #[test]
     fn a_never_started_declaration_lists_as_declared_only() {
         let (vms, data) = merge_roots("never");
-        write_definition(&vms, "agent", "eva");
+        write_definition(&vms, "agent");
 
-        let rows = list_all_in(&vms, &data, Some("eva")).unwrap();
+        let rows = list_all_in(&vms, &data).unwrap();
         let [agent] = rows.as_slice() else {
             panic!("expected one row, got {rows:?}");
         };
@@ -824,44 +818,22 @@ mod tests {
     }
 
     #[test]
-    fn other_users_declarations_are_not_listed() {
-        let (vms, data) = merge_roots("foreign");
-        write_definition(&vms, "agent", "eva");
-        write_definition(&vms, "buddy", "bob");
-        write_vm(&data, "mine");
-
-        let names = |user: Option<&str>| {
-            list_all_in(&vms, &data, user)
-                .unwrap()
-                .into_iter()
-                .map(|r| r.name)
-                .collect::<Vec<_>>()
-        };
-        // Only this user's declaration merges; her own VM still shows.
-        assert_eq!(names(Some("eva")), ["agent", "mine"]);
-        assert_eq!(names(Some("bob")), ["buddy", "mine"]);
-        // Without a user to attribute declarations to, none are listed —
-        // the conservative side of the filter.
-        assert_eq!(names(None), ["mine"]);
-
-        let _ = std::fs::remove_dir_all(vms.parent().unwrap());
-    }
-
-    #[test]
-    fn a_meta_named_like_a_foreign_declaration_stays_a_user_vm() {
+    fn a_meta_named_like_a_declaration_is_its_state() {
         let (vms, data) = merge_roots("shadowed");
-        // `agent` is declared for bob, but eva has a VM of that name: it is
-        // eva's own VM, not a merge target for bob's definition.
-        write_definition(&vms, "agent", "bob");
+        // `agent` is declared host-wide; a data dir of that name is the
+        // declared VM's state (started at least once), not a user VM the
+        // declaration must leave alone.
+        write_definition(&vms, "agent");
         write_vm(&data, "agent");
 
-        let rows = list_all_in(&vms, &data, Some("eva")).unwrap();
+        let rows = list_all_in(&vms, &data).unwrap();
         let [agent] = rows.as_slice() else {
             panic!("expected one row, got {rows:?}");
         };
-        assert_eq!(agent.provenance, Provenance::User);
-        assert_eq!(agent.source_label(), "user");
-        assert_eq!(agent.cpus, 1); // meta.toml's shape, no definition applied
+        assert_eq!(agent.provenance, Provenance::Declared);
+        assert_eq!(agent.source_label(), "declared");
+        assert!(agent.has_state);
+        assert_eq!(agent.cpus, 12); // the definition's shape, not meta.toml's
 
         let _ = std::fs::remove_dir_all(vms.parent().unwrap());
     }
@@ -872,7 +844,7 @@ mod tests {
             std::env::temp_dir().join(format!("sodabox-merge-missing-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         assert!(
-            list_all_in(&base.join("vms"), &base.join("data"), Some("eva"))
+            list_all_in(&base.join("vms"), &base.join("data"))
                 .unwrap()
                 .is_empty()
         );
@@ -882,7 +854,6 @@ mod tests {
     fn definition(name: &str) -> VmDefinition {
         VmDefinition {
             name: name.to_string(),
-            user: "eva".to_string(),
             cpus: 12,
             mem: "4G".to_string(),
             disk: "8G".to_string(),

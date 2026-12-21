@@ -26,16 +26,13 @@ use crate::vm::{Persist, DEFAULT_HOME_DISK};
 
 /// Contents of `<definitions root>/vms/<vm>/definition.toml` — the shape of
 /// a VM declared in the host config (ADR-0022). The same vocabulary `soda
-/// create` records in `meta.toml`, plus the `user` the VM belongs to: a
-/// declared VM shows up for that user and its state lives in their data dir.
+/// create` records in `meta.toml`: a declared VM shows up for every user,
+/// with its state in the running user's data dir.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VmDefinition {
     /// The VM's name. Must match the directory the definition is rendered
     /// under; [`VmDefinition::load_in`] checks that.
     pub name: String,
-    /// The unprivileged user the VM belongs to and runs as. Required by the
-    /// module (ADR-0022: it does not manage users — this one must exist).
-    pub user: String,
     /// Guest vCPUs.
     pub cpus: u32,
     /// Guest RAM, in the CLI's size vocabulary rendered as-is (e.g.
@@ -69,9 +66,6 @@ impl VmDefinition {
     pub fn validate(&self) -> Result<(), String> {
         if self.name.is_empty() {
             return Err("name must not be empty".to_string());
-        }
-        if self.user.is_empty() {
-            return Err("user must not be empty".to_string());
         }
         storage::parse_mem_mib(&self.mem).map_err(|e| format!("mem: {e}"))?;
         storage::parse_size(&self.disk).map_err(|e| format!("disk: {e}"))?;
@@ -214,7 +208,7 @@ mod tests {
     /// The ADR-0022 example VM, as the module renders it.
     fn sample(vm: &str) -> String {
         format!(
-            "name = \"{vm}\"\nuser = \"eva\"\ncpus = 12\nmem = \"4G\"\ndisk = \"8G\"\n\
+            "name = \"{vm}\"\ncpus = 12\nmem = \"4G\"\ndisk = \"8G\"\n\
              homeDisk = \"1G\"\npersist = \"home\"\n"
         )
     }
@@ -223,7 +217,6 @@ mod tests {
     fn roundtrip_pins_the_file_contract() {
         let def = VmDefinition {
             name: "agent".to_string(),
-            user: "eva".to_string(),
             cpus: 12,
             mem: "4G".to_string(),
             disk: "8G".to_string(),
@@ -244,7 +237,6 @@ mod tests {
         write_definition(&root, "agent", &sample("agent"));
         let def = VmDefinition::load_in(&root, "agent").unwrap();
         assert_eq!(def.name, "agent");
-        assert_eq!(def.user, "eva");
         assert_eq!(def.cpus, 12);
         assert_eq!(def.mem, "4G");
         assert_eq!(def.disk, "8G");
@@ -301,17 +293,15 @@ mod tests {
     }
 
     #[test]
-    fn load_rejects_an_empty_user() {
-        let root = scratch_root("no-user");
-        write_definition(
-            &root,
-            "agent",
-            &sample("agent").replace("user = \"eva\"", "user = \"\""),
-        );
-        assert_eq!(
-            VmDefinition::load_in(&root, "agent").unwrap_err().kind(),
-            io::ErrorKind::InvalidData
-        );
+    fn load_ignores_a_legacy_user_key() {
+        // A definition rendered before `user` was removed from the module
+        // still carries the key; serde ignores unknown fields, so a
+        // generation rendered by the old module loads after a switch.
+        let root = scratch_root("legacy-user");
+        let legacy = sample("agent").replace("cpus = 12", "user = \"eva\"\ncpus = 12");
+        write_definition(&root, "agent", &legacy);
+        let def = VmDefinition::load_in(&root, "agent").unwrap();
+        assert_eq!(def.name, "agent");
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -363,7 +353,7 @@ mod tests {
         write_definition(&root, "agent", &sample("agent"));
         // Declared — `create` refuses the name, `rm` says what remains.
         let def = VmDefinition::declared_in(&root, "agent").unwrap().unwrap();
-        assert_eq!((def.name.as_str(), def.user.as_str()), ("agent", "eva"));
+        assert_eq!(def.name, "agent");
         // A definition that exists but does not load is `Err`, not `None`:
         // the name is host-owned all the same, so a broken render can never
         // silently become a creatable name.

@@ -118,7 +118,6 @@ in
     # are refused — and it resolves providers from /etc/sodabox/providers/
     # only, never from alice's own dir, which holds the poison files.
     sodabox.vms.gwd = {
-      user = "alice";
       cpus = 1;
       mem = "1024M";
       disk = "1G";

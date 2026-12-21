@@ -71,7 +71,6 @@ let
         ../nixos-module.nix
         {
           sodabox.vms.agent = {
-            user = "alice";
             inherit packages;
             extraConfig.programs.git.enable = true;
           };

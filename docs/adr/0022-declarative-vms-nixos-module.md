@@ -53,6 +53,13 @@
   the no-op it is (the VM-wide mode can only be turned off per alias).
   `quota grant` keeps working (the ledger is state, not policy).
   `autoStart` is the remaining later commit.
+- **Amended (2026-12-21):** the per-VM `user` option is removed — a declared
+  VM is host-wide. `soda ls` lists every declared VM for every user (state
+  still materializes in the running user's data dir), `definition.toml`
+  carries no `user` key, and a same-named data dir is the declaration's
+  state whoever started it. Definitions rendered by older generations keep
+  loading — the stale `user` key is ignored. The deferred `autoStart` unit
+  loses the VM-level user it was to read; it needs its own option (below).
 - **Date:** 2026-12-12
 - **Deciders:** Project team
 - **Supersedes / Superseded by:** — (amends [ADR-0010](0010-packaging-and-rootless.md) and
@@ -128,7 +135,6 @@ inputs.sodabox.url = "github:mguentner/sodabox";
     };
 
     vms.agent = {
-      user = "eva";                # required: the unprivileged user that runs it
       cpus = 12;
       mem = "4G";                  # the CLI's size vocabulary, rendered as-is
       disk = "8G";                 # data disk, sparse (ADR-0008)
@@ -181,7 +187,7 @@ inputs.sodabox.url = "github:mguentner/sodabox";
 ```
 /etc/sodabox/                          (environment.etc symlinks → store; atomic on switch)
   vms/<name>/
-    definition.toml                    # name, user, cpus, mem, disk, homeDisk, persist
+    definition.toml                    # name, cpus, mem, disk, homeDisk, persist
     policy.toml                        # base policy: [[rules]], [[blocklist]], [gateway], [[models]]
     guest/
       configuration.nix                # generated from packages + extraConfig
@@ -206,9 +212,9 @@ $XDG_DATA_HOME/sodabox/<vm>/           (unchanged: user-owned, mutable)
   the NixOS test points the CLI at a fixture.
 - `soda ls` merges the definitions root with the data root and labels VMs
   `declared`/`user`; a declared VM that has never been started shows as
-  declared-never-started. A user sees the declared VMs whose `user` matches — VMs of
-  other users are not theirs to run (their data dirs are not accessible
-  anyway).
+  declared-never-started. A declared VM lists for every user — it is host
+  config, not anyone's private state — and its state materializes in the
+  data dir of whoever starts it.
 - `create` refuses a name that is host-declared, pointing at the definition.
   First `start` does what `create` would have: allocate the SSH port with the
   existing allocator (ADR-0011's stable-assignment rule is why the port stays
@@ -292,20 +298,22 @@ module never touches them.
 ### `autoStart`: a unit that drops to the user
 
 - `autoStart` (default `false`) generates `systemd.services.sodabox-<vm>`:
-  `User=`/`Group=` set to the declared user, `ExecStart = soda start <vm>
-  --foreground --net`, `Restart = on-failure`, and the usual NixOS service
-  hardening short of what breaks userns/KVM. Every process — supervisor,
-  cloud-hypervisor, passt, proxy, DNS — still runs unprivileged; the unit
-  being system-level changes *who starts* the supervisor, not *what it can
-  do*. This amends ADR-0010's "never a system-level unit": opt-in, per VM,
-  and the only mechanism that starts at boot without enabling lingering for
-  the user.
+  `User=`/`Group=` set by the unit's own `autoStart.user` option — the
+  VM-level `user` this section originally read is gone. `ExecStart = soda
+  start <vm> --foreground --net`, `Restart = on-failure`, and the usual
+  NixOS service hardening short of what breaks userns/KVM. Every process —
+  supervisor, cloud-hypervisor, passt, proxy, DNS — still runs unprivileged;
+  the unit being system-level changes *who starts* the supervisor, not
+  *what it can do*. This amends ADR-0010's "never a system-level unit":
+  opt-in, per VM, and the only mechanism that starts at boot without
+  enabling lingering for the user.
 - `systemctl stop` sends SIGTERM, which the supervisor already turns into the
   clean ACPI power-off (ADR-0008); the unit's stop timeout must exceed the
   guest's shutdown grace period. `soda stop` keeps working through the
   control socket; systemd sees the exit.
-- The module does not manage users: `user` must exist (`users.users`), and it
-  does not add anyone to `kvm` — `soda preflight` (ADR-0010) still applies.
+- The module still does not manage users: that user must exist
+  (`users.users`), and it does not add anyone to `kvm` — `soda preflight`
+  (ADR-0010) still applies.
 
 ### What the module must not do
 

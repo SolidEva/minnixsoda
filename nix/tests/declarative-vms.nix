@@ -1,6 +1,6 @@
 # E2E test for VMs declared in the host config (ADR-0022, chunk 9): the NixOS
-# module renders a VM for an unprivileged user, and the *unchanged* rootless
-# CLI sees and boots it. This is the ADR's test paragraph minus its
+# module renders a VM, and the *unchanged* rootless CLI sees and boots it as
+# an unprivileged user. This is the ADR's test paragraph minus its
 # autoStart clause, plus the host-declared provider's CLI visibility (the
 # gateway-side provider resolution is inference-gateway's to check), the
 # declared egress policy end to end, and the declared gateway (ADR-0020): a
@@ -8,8 +8,9 @@
 # it, and the runtime gateway/model verbs are refused — while a data-dir
 # poison that switches the gateway on is ignored like the egress half:
 #
-#   1. the machine declares a VM via the module for user `alice`;
-#   2. `soda ls` shows it before any start (declared-never-started);
+#   1. the machine declares a VM via the module, run here as `alice`;
+#   2. `soda ls` shows it before any start (declared-never-started) — for
+#      every user on the host, not just alice: a declaration is host-wide;
 #   3. `soda create` refuses the name, pointing at the definition;
 #   4. `soda start --net` as alice materializes the data dir (meta.toml,
 #      port, disks) and boots; `soda ssh` works;
@@ -63,10 +64,10 @@
 let
   vmName = "agent";
 
-  # The VM the host declares for alice: small sizes (the disks are sparse
-  # either way), persist full so state survives across the restart below.
+  # The VM the host declares, run as alice below: small sizes (the disks
+  # are sparse either way), persist full so state survives across the
+  # restart below.
   vmConfig = {
-    user = "alice";
     cpus = 1;
     mem = "1024M";
     disk = "1G";
@@ -124,6 +125,15 @@ let
     exec ${pkgs.util-linux}/bin/runuser -u alice -- env \
       HOME=/home/alice XDG_RUNTIME_DIR=/run/sb \
       SODABOX_NIX_BUILD=${fakeNixBuild} \
+      ${lib.getExe sodabox} "$@"
+  '';
+
+  # The same CLI as a second unprivileged user (bob): a declared VM is
+  # host-wide (ADR-0022), so his `soda ls` sees it the same as alice's —
+  # the visibility the removed per-VM `user` option used to gate.
+  sbb = pkgs.writeShellScriptBin "sbb" ''
+    exec ${pkgs.util-linux}/bin/runuser -u bob -- env \
+      HOME=/home/bob XDG_RUNTIME_DIR=/run/sbb \
       ${lib.getExe sodabox} "$@"
   '';
 in
@@ -243,10 +253,17 @@ in
       isNormalUser = true;
       extraGroups = [ "kvm" ];
     };
-    systemd.tmpfiles.rules = [ "d /run/sb 0700 alice users -" ];
+    users.users.bob = {
+      isNormalUser = true;
+    };
+    systemd.tmpfiles.rules = [
+      "d /run/sb 0700 alice users -"
+      "d /run/sbb 0700 bob users -"
+    ];
 
     environment.systemPackages = [
       sb
+      sbb
       pkgs.openssh
     ];
   };
@@ -329,7 +346,6 @@ in
     with subtest("the module rendered the definition under /etc/sodabox"):
         definition = machine.succeed(f"cat {DEF}/definition.toml")
         assert 'name = "agent"' in definition, definition
-        assert 'user = "alice"' in definition, definition
         assert 'cpus = 1' in definition and 'mem = "1024M"' in definition, definition
         assert 'disk = "1G"' in definition and 'homeDisk = "256M"' in definition, definition
         assert 'persist = "full"' in definition, definition
@@ -379,6 +395,16 @@ in
         listing, row = ls_row()
         # The row carries the definition's shape (host config is
         # authoritative), and there is no state to probe yet.
+        assert row[1:5] == ["1", "1024M", "1G", "full"], listing
+        assert row[5] == "declared-never-started", listing
+        assert " ".join(row[6:]) == "never started", listing
+
+    with subtest("a declared VM lists for every user, not just alice"):
+        # A declaration is host-wide: bob — a different unprivileged
+        # user, with no state of his own — sees the same row alice does.
+        listing = machine.succeed("sbb ls")
+        rows = [l.split() for l in listing.splitlines()[1:]]
+        row = next(r for r in rows if r[0] == VM)
         assert row[1:5] == ["1", "1024M", "1G", "full"], listing
         assert row[5] == "declared-never-started", listing
         assert " ".join(row[6:]) == "never started", listing

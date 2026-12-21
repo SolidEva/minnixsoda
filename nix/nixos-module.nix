@@ -473,7 +473,7 @@ let
   ###### Rendering ######
 
   # A TOML basic string, escaped the way the `toml` crate escapes them.
-  # Control characters cannot appear in a name, user or size in practice, and
+  # Control characters cannot appear in a name or size in practice, and
   # silently rendering invalid TOML would defeat the byte contract below.
   tomlString =
     s:
@@ -491,7 +491,7 @@ let
   # `<definitions root>/vms/<name>/definition.toml` — byte-compatible with
   # `VmDefinition`'s serde serialization (crates/common/src/definition.rs),
   # whose roundtrip test pins the same bytes from the Rust side: field order
-  # name, user, cpus, mem, disk, homeDisk (only when set), persist, one
+  # name, cpus, mem, disk, homeDisk (only when set), persist, one
   # `key = value` line each. Sizes are rendered as-is, in the CLI's
   # vocabulary (ADR-0022); the parses above only validate them.
   renderDefinition =
@@ -507,7 +507,6 @@ let
       builtins.seq _disk (
         builtins.seq _home (
           line "name" (tomlString (assertValidName name))
-          + line "user" (tomlString vm.user)
           + line "cpus" (toString vm.cpus)
           + line "mem" (tomlString vm.mem)
           + line "disk" (tomlString vm.disk)
@@ -906,8 +905,7 @@ let
       rules = map (validateRule "${opt}.rules") (
         declaredRules
         ++ lib.optionals (
-          vm.gateway.enable
-          && !(builtins.any (r: r.kind == "service" && r.name == "inference") declaredRules)
+          vm.gateway.enable && !(builtins.any (r: r.kind == "service" && r.name == "inference") declaredRules)
         ) [ gatewayRule ]
       );
       blocklist = map (validateBlocklistEntry "${opt}.blocklist") vm.policy.blocklist;
@@ -935,14 +933,6 @@ let
 
   vmOptions = {
     options = {
-      user = lib.mkOption {
-        type = lib.types.nonEmptyStr;
-        description = ''
-          The unprivileged user the VM belongs to.
-          The module does not create this user.
-        '';
-      };
-
       cpus = lib.mkOption {
         type = lib.types.ints.positive;
         default = 2;
@@ -1225,8 +1215,7 @@ let
 
       provider = lib.mkOption {
         type = lib.types.str;
-        description = ''
-          A provider declared in sodabox.providers'';
+        description = "A provider declared in sodabox.providers";
       };
 
       model = lib.mkOption {

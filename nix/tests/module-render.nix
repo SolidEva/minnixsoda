@@ -84,7 +84,6 @@ let
       ];
       # The resources + guest subset commit 1 renders.
       commit1 = [
-        "user"
         "cpus"
         "mem"
         "disk"
@@ -114,6 +113,12 @@ let
       {
         assertion = builtins.all (o: !builtins.elem o vmOptionNames) deferred;
         message = "sodabox.vms.<name> exposes a deferred option — gateway/autoStart are later commits (ADR-0022): ${toString vmOptionNames}";
+      }
+      {
+        # `user` is gone: a declared VM is host-wide (ADR-0022) — no
+        # per-user filtering, so no per-user option.
+        assertion = !builtins.elem "user" vmOptionNames;
+        message = "sodabox.vms.<name> still exposes the removed user option: ${toString vmOptionNames}";
       }
       {
         assertion = builtins.all (o: builtins.elem o vmOptionNames) commit1;
@@ -487,7 +492,6 @@ let
           module
           {
             sodabox.vms.bad = {
-              user = "alice";
               policy = {
                 inherit (bad) rules;
                 blocklist = bad.blocklist or [ ];
@@ -511,7 +515,6 @@ let
           module
           {
             sodabox.vms.bad = {
-              user = "alice";
               gateway = bad.gateway;
               policy.rules = bad.rules;
             };
@@ -539,7 +542,6 @@ let
               baseUrl = "http://127.0.0.1:11434";
             };
             sodabox.vms.bad = {
-              user = "alice";
               inherit (bad) gateway;
               policy.rules = [
                 {
@@ -586,7 +588,6 @@ in
       sodabox.vms = {
         # The ADR-0022 example VM: the full option surface.
         agent = {
-          user = "alice";
           cpus = 12;
           mem = "4G";
           disk = "8G";
@@ -641,15 +642,14 @@ in
             ];
           };
         };
-        # Everything but the required user is default.
-        beta.user = "bob";
+        # Everything is default.
+        beta = { };
         # The gateway surface (ADR-0020/0022): `enable` + the VM-wide
         # `quota`, rendered into `[gateway]` — and the `service` rule the
         # guest needs to reach it, rendered by `enable` itself:
         # policy.rules declares none here — and the `[[models]]` alias
         # table, with every field `ModelAlias` owns.
         gwd = {
-          user = "alice";
           gateway = {
             enable = true;
             quota = "unlimited";
@@ -673,7 +673,6 @@ in
         # them: the module's validation must strip the suffix exactly like
         # the CLI does, and the definition carries the sizes as-is.
         gamma = {
-          user = "carol";
           mem = "2048MB";
           disk = "8GiB";
           homeDisk = "512MiB";
@@ -759,7 +758,6 @@ in
             # crates/common/src/definition.rs, roundtrip_pins_the_file_contract.
             expected_agent = (
                 'name = "agent"\n'
-                'user = "alice"\n'
                 'cpus = 12\n'
                 'mem = "4G"\n'
                 'disk = "8G"\n'
@@ -772,7 +770,6 @@ in
             # is omitted, not defaulted in the file.
             expected_beta = (
                 'name = "beta"\n'
-                'user = "bob"\n'
                 'cpus = 2\n'
                 'mem = "2048M"\n'
                 'disk = "8G"\n'
@@ -786,7 +783,6 @@ in
             # `8GB`/`8GiB` == `8G`).
             expected_gamma = (
                 'name = "gamma"\n'
-                'user = "carol"\n'
                 'cpus = 2\n'
                 'mem = "2048MB"\n'
                 'disk = "8GiB"\n'
