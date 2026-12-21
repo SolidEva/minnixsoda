@@ -28,11 +28,16 @@
   `sodabox.vms.<name>.gateway` (`enable`, `quota`) renders `[gateway]`
   into the base policy: the guest reaches an enabled gateway through its
   `service` rule for `inference`, and the runtime gateway/model verbs
-  stay refused (base-only, see below). The rebuild fails on the two
-  dead shapes instead of rendering them: a `quota` without `enable`, and
-  an `enable` without the service rule — nothing could ever reach that
-  gateway, and a declared VM has no interactive start-time note to say
-  so (`soda gateway enable` prints one for user VMs).
+  stay refused (base-only, see below). The rebuild fails on the one
+  dead shape instead of rendering it: a `quota` without `enable`.
+  *Amended:* an `enable` without the service rule used to fail the
+  rebuild too — nothing could ever reach that gateway, and a declared
+  VM has no interactive start-time note to say so (`soda gateway
+  enable` prints one for user VMs). `enable` now renders the `service`
+  rule for `inference` into the base policy itself — the declarative
+  counterpart of that note — with a rule declared in `policy.rules`
+  winning and no duplicate rendered, so an enabled gateway is never
+  configured but unreachable.
   `gateway.models` — the alias table, cross-checked against
   `sodabox.providers` — and `autoStart` are still later commits.
 - **Implemented (2026-12-19):** the declared alias table —
@@ -140,7 +145,7 @@ inputs.sodabox.url = "github:mguentner/sodabox";
       policy = {
         rules = [
           { kind = "domain"; name = "api.anthropic.com"; scope = "exact"; ports = "443"; proto = "tcp"; }
-          { kind = "service"; name = "inference"; }     # gateway access rule
+          { kind = "service"; name = "inference"; }     # gateway access rule (gateway.enable renders it too)
         ];
         blocklist = [
           { kind = "domain"; name = "telemetry.example.com"; scope = "subdomains"; }

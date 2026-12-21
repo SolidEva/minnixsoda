@@ -5,10 +5,9 @@
 #
 #   - exactly the four files per VM exist — definition.toml, policy.toml,
 #     guest/configuration.nix, guest/nixpkgs — and the one file per
-#     provider, providers/<name>.toml — and nothing else: the gateway and
-#     model-alias parts of a policy are a later commit, so a declared VM's
-#     rendered policy has no [gateway]/[[models]] (the gateway stays off
-#     for declared VMs until then);
+#     provider, providers/<name>.toml — and nothing else: the gateway
+#     and model-alias parts of a policy render from
+#     sodabox.vms.<name>.gateway (ADR-0020/0022);
 #   - definition.toml is byte-compatible with the CLI's file contract:
 #     crates/common/src/definition.rs pins the Rust side of the same bytes,
 #     so two independent renderers have to keep agreeing. One VM exercises
@@ -342,13 +341,10 @@ let
     }
   ];
   # Dead gateway shapes (ADR-0020/0022): the rebuild fails on them
-  # instead of rendering a gateway that can never serve.
+  # instead of rendering a gateway that can never serve. An enabled
+  # gateway is not one — it renders the `service` rule for `inference`
+  # itself (see gwd below).
   badGateways = [
-    {
-      why = "an enabled gateway no service rule lets the guest reach";
-      gateway.enable = true;
-      rules = [ ];
-    }
     {
       why = "a quota for a gateway that is off";
       gateway.quota = "unlimited";
@@ -600,6 +596,11 @@ in
           extraConfig = {
             programs.git.enable = true;
           };
+          # The ADR-0022 example's gateway half: `enable` on while the
+          # `service` rule is also declared in policy.rules below — the
+          # declared rule wins and no duplicate is rendered (the byte-exact
+          # body carries exactly one).
+          gateway.enable = true;
           # The full policy surface: one rule of every kind, both blocklist
           # kinds (ADR-0006/0021).
           policy = {
@@ -643,9 +644,10 @@ in
         # Everything but the required user is default.
         beta.user = "bob";
         # The gateway surface (ADR-0020/0022): `enable` + the VM-wide
-        # `quota`, rendered into `[gateway]` — with the `service` rule the
-        # guest needs to reach it — and the `[[models]]` alias table,
-        # with every field `ModelAlias` owns.
+        # `quota`, rendered into `[gateway]` — and the `service` rule the
+        # guest needs to reach it, rendered by `enable` itself:
+        # policy.rules declares none here — and the `[[models]]` alias
+        # table, with every field `ModelAlias` owns.
         gwd = {
           user = "alice";
           gateway = {
@@ -666,12 +668,6 @@ in
               }
             ];
           };
-          policy.rules = [
-            {
-              kind = "service";
-              name = "inference";
-            }
-          ];
         };
         # `B`/`iB`-suffixed sizes, as `storage::parse_size` writes and reads
         # them: the module's validation must strip the suffix exactly like
@@ -855,6 +851,8 @@ in
             # `kind` comes first (serde's internally-tagged layout), fields
             # follow in declaration order, `None`s are omitted, and a
             # `resolve`/`service` rule carries only what its kind takes.
+            # agent's gateway is on with the rule also declared: exactly
+            # one service rule renders — a declared one wins.
             expected_body = (
                 '\n[[rules]]\n'
                 'kind = "ip"\n'
@@ -874,6 +872,8 @@ in
                 '\n[[rules]]\n'
                 'kind = "service"\n'
                 'name = "inference"\n'
+                '\n[gateway]\n'
+                'enabled = true\n'
                 '\n[[blocklist]]\n'
                 'kind = "ip"\n'
                 'cidr = "10.0.2.99"\n'
@@ -897,8 +897,10 @@ in
             # The gateway half (ADR-0020/0022): `[gateway]` between the
             # rules and the blocklist — `VmPolicy`'s field order — with
             # `quota` written only when it is "unlimited", mirroring
-            # `GatewayConfig`'s skip_serializing_if. The Rust side of the
-            # same contract: parses_the_module_rendered_gateway_shape.
+            # `GatewayConfig`'s skip_serializing_if. The `service` rule is
+            # the one `enable` rendered — policy.rules declares none. The
+            # Rust side of the same contract:
+            # parses_the_module_rendered_gateway_shape.
             expected_gwd_body = (
                 '\n[[rules]]\n'
                 'kind = "service"\n'

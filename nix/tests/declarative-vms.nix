@@ -170,19 +170,15 @@ in
 
     # A second declared VM with its gateway on (ADR-0020/0022): the
     # `[gateway]` half of the base policy plus a declared alias, proven
-    # end to end below — the guest reaches the gateway, the alias
-    # resolves the host-declared provider (its credential refusal quotes
-    # the env var only that file names — the proof of which file was
-    # read), the runtime gateway/model verbs are refused, and the one
-    # surviving runtime verb, `quota grant`, writes the ledger. Same
-    # stand-in guest and sizes as agent's.
+    # end to end below — the `service` rule the guest needs is rendered
+    # by `enable` itself (policy.rules declares none), the guest reaches
+    # the gateway, and the alias resolves the host-declared provider
+    # (its credential refusal quotes the env var only that file names —
+    # the proof of which file was read), the runtime gateway/model
+    # verbs are refused, and the one surviving runtime verb, `quota
+    # grant`, writes the ledger. Same stand-in guest and sizes as
+    # agent's.
     sodabox.vms.gwd = vmConfig // {
-      policy.rules = [
-        {
-          kind = "service";
-          name = "inference";
-        }
-      ];
       gateway = {
         enable = true;
         models = [
@@ -472,7 +468,8 @@ in
         assert "soda model add" not in listing, listing
 
     with subtest("a declared VM's gateway comes from the host config"):
-        # gwd's base switches the gateway on with the service rule; the
+        # gwd's base switches the gateway on; the `service` rule the guest
+        # needs is rendered with it — policy.rules declares none — so the
         # guest reaches it and gets its greeting. Its alias is declared
         # with it: the listing shows the row resolved through the
         # host-declared provider, and a request for the alias is refused
@@ -484,6 +481,10 @@ in
         # policy, still works (ADR-0022).
         pol = machine.succeed("cat /etc/sodabox/vms/gwd/policy.toml")
         assert "[gateway]" in pol and "enabled = true" in pol, pol
+        # The rule `enable` rendered — exactly once, not also next to a
+        # declared one (gwd's policy.rules is empty).
+        assert 'kind = "service"' in pol and 'name = "inference"' in pol, pol
+        assert pol.count('name = "inference"') == 1, pol
         assert '[[models]]' in pol and 'alias = "ex"' in pol, pol
         machine.succeed("sb start gwd --net >/tmp/start-gwd.log 2>&1")
         machine.wait_until_succeeds("sb ssh gwd -- true", timeout=900)

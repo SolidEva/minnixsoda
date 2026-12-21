@@ -1,49 +1,9 @@
-# sodabox NixOS host module (ADR-0022): declare VMs in the host configuration
+# sodabox NixOS host module: declare VMs in the host configuration
 # and render them as read-only definitions the unchanged rootless CLI boots.
 #
-# The module is a renderer only — no daemon, no root at runtime, no second
-# enforcement path (ADR-0007/0022). For each `sodabox.vms.<name>` it renders
-# three files under /etc/sodabox/vms/<name>/ as environment.etc symlinks into
-# the store: read-only by construction, GC-rooted by the host config, and
-# swapped atomically on `nixos-rebuild switch`. The CLI picks them up from
-# there (`SODABOX_SYSTEM_DIR`, default /etc/sodabox — crates/common/src/
-# paths.rs): `soda ls` labels the VM `declared`, the first `soda start <name>`
-# materializes its mutable state in the running user's XDG dirs, and the guest
-# is built lazily from the pinned nixpkgs (mkGuest.nix reads `<guestDir>/nixpkgs`).
-#
-#   definition.toml          the VM's shape, byte-compatible with the CLI's
-#                            file contract (crates/common/src/definition.rs)
-#   policy.toml              the base egress policy (ADR-0006), byte-compatible
-#                            with VmPolicy (crates/common/src/policy.rs) — the
-#                            whole policy of a declared VM for now: the runtime
-#                            editing verbs are refused with a pointer here,
-#                            and `soda policy push` applies a new base to a
-#                            running VM. `[gateway]` (ADR-0020) renders from
-#                            sodabox.vms.<name>.gateway when it is enabled
-#   guest/configuration.nix  generated from `packages` + `extraConfig`, with
-#                            the hostname derived from the VM name
-#   guest/nixpkgs            a symlink to the pinned nixpkgs source
-#
-#   providers/<name>.toml    host-wide provider files (ADR-0020), one per
-#                            sodabox.providers.<name>, byte-compatible with
-#                            ProviderSpec (crates/common/src/provider.rs)
-#
-# Providers, policy and the gateway are rendered because the CLI reads
-# them (ADR-0022 commits 2–5): a VM declared here resolves its model
-# aliases' providers from /etc/sodabox/providers/ — and, for now, from
-# nowhere else — and its policy from the rendered policy.toml alone
-# (including `[gateway]` and the `[[models]]` alias table), while user
-# VMs keep using only their own dirs, exactly as before; `soda provider
-# ls` marks which is which, and `soda policy show` prints a declared
-# VM's base with its provenance. `autoStart` units are a later commit,
-# so their options deliberately do not exist yet; adding them later is
-# non-breaking.
-#
-# Import it from a flake:
-#   inputs.sodabox.url = "github:mguentner/sodabox";
-#   imports = [ sodabox.nixosModules.sodabox ];
-# or from a checkout/tarball, no flakes involved:
-#   imports = [ (import /path/to/sodabox/nix/nixos-module.nix) ];
+# The module renders files under /etc/sodabox/vms/<name>/ as environment.etc symlinks into
+# the store. The CLI consumes (`SODABOX_SYSTEM_DIR`, default /etc/sodabox)
+# materializes its mutable state in the running user's XDG dirs.
 {
   config,
   lib,
@@ -817,29 +777,25 @@ let
   # rendered in `VmPolicy`'s field order: after the rules, before the
   # blocklist. An off gateway renders nothing — `enabled = false` is the
   # parse default — and `quota` mirrors `GatewayConfig`'s
-  # skip_serializing_if: only "unlimited" is ever written. Both dead
-  # shapes fail the rebuild instead: a quota for a gateway that is off,
-  # and an enabled gateway no rule lets the guest reach — for a user VM
-  # `soda gateway enable` prints a note about the missing service rule,
-  # and a declared VM has no interactive moment to note it at.
+  # skip_serializing_if: only "unlimited" is ever written. The one dead
+  # shape fails the rebuild: a quota for a gateway that is off. The
+  # access half is renderPolicy's: an enabled gateway adds the `service`
+  # rule for `inference` to the rules itself — the declarative
+  # counterpart of the note `soda gateway enable` prints for a user VM —
+  # so the gateway is never configured but unreachable.
   renderGateway =
-    opt: gateway: rules:
+    opt: gateway:
     let
       err = msg: throw "sodabox.${opt}: ${msg}";
-      reachable = builtins.any (r: r.kind == "service" && r.name == "inference") rules;
     in
     lib.throwIf (gateway.quota != "limited" && !gateway.enable)
       (err "quota = \"${gateway.quota}\" while enable is false — turn the gateway on or drop quota")
       (
-        lib.throwIf (gateway.enable && !reachable)
-          (err "the enabled gateway is unreachable — the guest needs a `service` rule for `inference` in policy.rules; add { kind = \"service\"; name = \"inference\"; } or drop enable")
-          (
-            if gateway.enable then
-              "\n[gateway]\nenabled = true\n"
-              + lib.optionalString (gateway.quota == "unlimited") "quota = \"unlimited\"\n"
-            else
-              ""
-          )
+        if gateway.enable then
+          "\n[gateway]\nenabled = true\n"
+          + lib.optionalString (gateway.quota == "unlimited") "quota = \"unlimited\"\n"
+        else
+          ""
       );
 
   # The `[[models]]` tables — the alias table (ADR-0020), after
@@ -929,16 +885,38 @@ let
     name: vm: providerNames:
     let
       opt = "vms.${name}.policy";
+      # The access half of an enabled gateway (ADR-0020/0022): the rule
+      # that lets the guest reach it, rendered whether or not policy.rules
+      # declares it — the declarative counterpart of the note `soda
+      # gateway enable` prints for a user VM — so the gateway is never
+      # configured but unreachable. A declared rule wins; no duplicate is
+      # rendered. The full option shape, because validateRule reads every
+      # field and a missing attr would throw there.
+      gatewayRule = {
+        kind = "service";
+        cidr = null;
+        name = "inference";
+        scope = "subdomains";
+        ports = null;
+        proto = null;
+      };
+      declaredRules = vm.policy.rules;
       # Validated first: rendering from these forces every rule's check,
       # so a bad rule fails the rebuild, not the first connection.
-      rules = map (validateRule "${opt}.rules") vm.policy.rules;
+      rules = map (validateRule "${opt}.rules") (
+        declaredRules
+        ++ lib.optionals (
+          vm.gateway.enable
+          && !(builtins.any (r: r.kind == "service" && r.name == "inference") declaredRules)
+        ) [ gatewayRule ]
+      );
       blocklist = map (validateBlocklistEntry "${opt}.blocklist") vm.policy.blocklist;
       # `VmPolicy`'s field order — rules, `[gateway]`, `[[models]]`,
       # blocklist — so the render is byte-compatible with what the Rust
       # side writes.
       body =
         lib.concatMapStrings renderRule rules
-        + renderGateway "vms.${name}.gateway" vm.gateway rules
+        + renderGateway "vms.${name}.gateway" vm.gateway
         + renderModels "vms.${name}.gateway.models" vm.gateway providerNames
         + lib.concatMapStrings renderBlocklistEntry blocklist;
     in
@@ -989,7 +967,7 @@ let
         type = lib.types.nullOr lib.types.str;
         default = "1G";
         description = ''
-          Home disk size. `soda create --home-disk`.
+          Home disk size `create --home-disk`.
         '';
       };
 
@@ -1055,9 +1033,11 @@ let
         default = { };
         description = ''
           The inference gateway. `enable` is what `soda gateway enable`
-           writes for a user VM, and it needs a `service` rule for `inference` in
-          policy.rules — without one the rebuild fails, because nothing
-          could ever reach the gateway. `models` is the alias table —
+          plus `soda allow service inference` write for a user VM: it
+          renders `[gateway]` and, into policy.rules, the `service` rule
+          for `inference` the guest needs to reach it — also when the
+          rule is not declared there (a declared one wins; no duplicate
+          is rendered). `models` is the alias table —
           what `soda model add` writes for a user VM, with every
           `provider` cross-checked against sodabox.providers. The
           runtime gateway/model verbs stay refused for a declared VM
@@ -1202,10 +1182,9 @@ let
         type = lib.types.bool;
         default = false;
         description = ''
-          Switch the inference gateway on for this VM. Configuring it
-          does not grant access — the guest also needs a `service` rule
-          for `inference` in policy.rules, and without one the rebuild
-          fails rather than rendering a gateway nothing can reach.
+          Switch the inference gateway on for this VM — and grant the
+          guest access to it: the `service` rule for `inference`
+          is automatically added to into policy.rules
         '';
       };
 
