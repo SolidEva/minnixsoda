@@ -1,12 +1,12 @@
 //! The API formats the gateway serves to the guest, and their error shapes.
 //!
 //! Routing is by path, with no prefix, so clients can point their usual base
-//! URL at the gateway: `OPENAI_BASE_URL=http://inference.sodabox.internal/v1`
-//! or `OLLAMA_HOST=http://inference.sodabox.internal`.
+//! URL at the gateway: `OPENAI_BASE_URL=http://inference.minnixsoda.internal/v1`
+//! or `OLLAMA_HOST=http://inference.minnixsoda.internal`.
 
 use hyper::{Method, StatusCode};
 use serde_json::{json, Value};
-use sodabox_common::provider::ProviderApi;
+use minnixsoda_common::provider::ProviderApi;
 
 /// An API format, as seen by the guest.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -163,7 +163,7 @@ pub fn model_list(api: Api, aliases: &[String]) -> Value {
         Api::Openai => json!({
             "object": "list",
             "data": aliases.iter().map(|a| json!({
-                "id": a, "object": "model", "created": 0, "owned_by": "sodabox",
+                "id": a, "object": "model", "created": 0, "owned_by": "minnixsoda",
             })).collect::<Vec<_>>(),
         }),
         Api::Ollama => json!({

@@ -7,7 +7,7 @@
 //! rootless host-netns proxy cannot create (it holds no privilege in the child's
 //! user namespace).
 //!
-//! So the split: the host-netns proxy ([`sodabox_proxy::udp`]) decides + dials +
+//! So the split: the host-netns proxy ([`minnixsoda_proxy::udp`]) decides + dials +
 //! relays, and hands each reply to a [`ChannelReplySink`] which frames it onto a
 //! `SOCK_DGRAM` unix socketpair. The netns child runs [`run_injector`] on that
 //! socketpair, owns the transparent send, and injects the datagram so passt (and
@@ -23,7 +23,7 @@ use std::os::unix::net::UnixDatagram;
 
 use socket2::{Domain, Protocol, Socket, Type};
 
-use sodabox_proxy::udp::ReplySink;
+use minnixsoda_proxy::udp::ReplySink;
 
 /// Fixed frame header: two IPv4 socket addresses (6 bytes each).
 const HEADER: usize = 12;

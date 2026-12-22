@@ -32,7 +32,7 @@ the app's actual written data plus any cached guest-side store writes.
 ### Layout
 
 ```
-$XDG_DATA_HOME/sodabox/<vm>/
+$XDG_DATA_HOME/minnixsoda/<vm>/
   ├─ data.img      # dedicated persistent disk (virtio-blk, sparse)
   ├─ policy.toml   # egress/domain allowlist (ADR-0006)
   └─ meta.toml     # vCPU, mem, system ref, created-at, ...
@@ -47,7 +47,7 @@ per kind of persisted state; the root filesystem itself stays tmpfs:
   ├─ root/              → bind → /root      (the whole home)
   ├─ nix-store/         → upper+work for the /nix/store overlay
   ├─ work/              → bind → /var/work  (sync work tree; login lands here)
-  └─ sodabox/           sodabox's own state (sshd host key); not mounted
+  └─ minnixsoda/           minnixsoda's own state (sshd host key); not mounted
 ```
 
 ### Guest root / store sharing

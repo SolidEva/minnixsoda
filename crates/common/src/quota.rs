@@ -197,7 +197,7 @@ mod tests {
     }
 
     fn temp_ledger(name: &str) -> Ledger {
-        let dir = std::env::temp_dir().join(format!("sodabox-quota-{}-{name}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("minnixsoda-quota-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         Ledger::at(dir.join("quota.jsonl"))
     }

@@ -31,7 +31,7 @@ delete-free.
 
 ### SSH access
 
-- **Tool-owned key.** An ed25519 keypair at `$XDG_DATA_HOME/sodabox/sodabox_ed25519`
+- **Tool-owned key.** An ed25519 keypair at `$XDG_DATA_HOME/minnixsoda/minnixsoda_ed25519`
   (private key host-only, never mounted into a VM), reused across instances. Its
   public key is the **only** entry in each guest's `authorized_keys`, so
   `soda ssh` works out of the box and no other identity can log in.
@@ -42,7 +42,7 @@ delete-free.
   written into a small **read-only erofs image built at launch** (the *config
   disk*) and attached as the guest's **second** virtio-blk disk (`/dev/vdb`,
   always second so its device name is deterministic), which the guest mounts
-  read-only at `/run/sodabox` (so sshd reads `/run/sodabox/ssh/authorized_keys`).
+  read-only at `/run/minnixsoda` (so sshd reads `/run/minnixsoda/ssh/authorized_keys`).
   Rebuilt every launch, so key changes apply
   immediately **without** rebuilding the immutable store image, and the guest
   cannot tamper with the keys (RO by construction). This same disk carries other
@@ -76,7 +76,7 @@ delete-free.
   had since taken, and a `sync-vm`/`git push` could land in the wrong guest
   (caught by the host-key pin only once that VM had been connected to before).
   With the assignment in state, the only way the port is unavailable at boot is
-  a non-sodabox process holding it; the supervisor then takes the lowest port no
+  a non-minnixsoda process holding it; the supervisor then takes the lowest port no
   other VM owns, **persists** the reassignment, and prints it. `bind()` remains
   the sole arbiter, so concurrent starts cannot agree on one port. A full range
   (64 VMs) is a clear error at `create`, not a silent overlap.
@@ -84,7 +84,7 @@ delete-free.
   with sync):
   ```
   -F /dev/null -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=<per-VM>
-  -o GlobalKnownHostsFile=/dev/null -o HostKeyAlias=sodabox-<vm>
+  -o GlobalKnownHostsFile=/dev/null -o HostKeyAlias=minnixsoda-<vm>
   -o LogLevel=ERROR -o IdentitiesOnly=yes -o IdentityAgent=none -i <tool key>
   ```
   `-F /dev/null` skips the user's ssh config; `IdentitiesOnly=yes` +
@@ -94,25 +94,25 @@ delete-free.
 - **Host-key verification (improvement over cogbox), implemented.** cogbox
   disables host-key checking because its guest root is ephemeral and host keys
   regenerate each boot. We have a **persistent data disk**, so the guest persists
-  its ed25519 host key there (`/persistent/sodabox/…`, kept out of the persisted
+  its ed25519 host key there (`/persistent/minnixsoda/…`, kept out of the persisted
   home so its generation depends on the disk mount alone; generated once by
   `sshd-keygen`) and the CLI pins it (TOFU) to a per-VM `known_hosts`
   (`<data-dir>/<vm>/known_hosts`) via `StrictHostKeyChecking=accept-new`: the key
   is recorded on first connect and **verified** thereafter — a changed key is
-  refused. `HostKeyAlias=sodabox-<vm>` keys the pin by VM so the forward's
+  refused. `HostKeyAlias=minnixsoda-<vm>` keys the pin by VM so the forward's
   host:port can't defeat it (it is stable per VM now, but a reassignment — or a
   port reused by an unrelated listener — must not invalidate the pin). Because the supervisor stops the guest with a hard
   power-off (no ACPI shutdown → no guest flush), `sshd-keygen` runs `sync` right
   after generating the key so that first-boot write is durable (else it would be
   lost and regenerate, and the pin would refuse the new key). *Verified live on
-  KVM across a reboot, at the key's earlier `/root/work/.sodabox` path; moving it
-  to `/persistent/sodabox` changes only the path, but note that the move makes
+  KVM across a reboot, at the key's earlier `/root/work/.minnixsoda` path; moving it
+  to `/persistent/minnixsoda` changes only the path, but note that the move makes
   every existing VM present a **new** host key — an existing per-VM `known_hosts`
   pin must be cleared once, or the connection is refused.* Residual risk is a
   local host compromise (the connection
   is host loopback over a local passt forward regardless).
   *Amended by [ADR-0014](0014-persistence-modes.md): the key now lives on the
-  home disk (`/persistent/home/sodabox/…`); a `persist = "none"` VM, which keeps
+  home disk (`/persistent/home/minnixsoda/…`); a `persist = "none"` VM, which keeps
   no disk, gets a host-held key that is pinned up front instead of TOFU.*
 
 ### Composition with the egress model
@@ -157,7 +157,7 @@ a locked-down VM is still reachable/operable.
 - **`.git` is asymmetric:** pushed by default (so an in-guest agent can diff,
   commit, branch) but **not pulled back** unless `--sync-git`, so a guest repo
   can't clobber host history. Extra excludes are given with `--exclude` (applied
-  both ways); a config-file `sync.excludes` source is deferred until sodabox has
+  both ways); a config-file `sync.excludes` source is deferred until minnixsoda has
   a config file (no config infra yet — only per-VM policy/meta today).
 
 ### Implementation

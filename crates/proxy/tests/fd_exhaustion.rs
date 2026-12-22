@@ -7,7 +7,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use sodabox_proxy::tcp::{DialFuture, Dialer, TransparentProxy};
+use minnixsoda_proxy::tcp::{DialFuture, Dialer, TransparentProxy};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 

@@ -1,5 +1,5 @@
 //! Per-VM control socket protocol (ADR-0007): line-delimited JSON `Request` /
-//! `Response` over `$XDG_RUNTIME_DIR/sodabox/<vm>/control.sock`. The
+//! `Response` over `$XDG_RUNTIME_DIR/minnixsoda/<vm>/control.sock`. The
 //! server side lives in the supervisor's control module.
 
 use crate::policy::VmPolicy;

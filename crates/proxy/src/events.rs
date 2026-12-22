@@ -8,7 +8,7 @@
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use sodabox_common::event::Event;
+use minnixsoda_common::event::Event;
 
 /// Where the proxy sends its events.
 pub trait EgressEvents: Send + Sync + 'static {

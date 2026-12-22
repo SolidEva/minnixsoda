@@ -351,7 +351,7 @@ cidr = "10.1.0.0/16"
         f.set_version(7);
 
         let out = f.to_string();
-        assert!(out.starts_with("# sodabox egress policy"), "{out}");
+        assert!(out.starts_with("# minnixsoda egress policy"), "{out}");
         assert!(out.contains("version = 7 # keep me"), "{out}");
         assert!(
             out.contains("# from profile 'claudecode'\n# the API"),

@@ -26,7 +26,7 @@ against `/dev/kvm`.
 - **Guest image:** built from NixOS — reproducible, declarative, minimal closure
   (only what the target app needs). The guest definition is **user-owned,
   npins-pinned sources in the config dir** ([ADR-0012](0012-guest-definition-user-owned.md)),
-  built with plain `nix-build` (not sodabox's flake); `microvm.nix` is a candidate
+  built with plain `nix-build` (not minnixsoda's flake); `microvm.nix` is a candidate
   builder to evaluate.
 - **Boot:** direct kernel boot (`--kernel`/`--cmdline`) with a NixOS kernel +
   initrd/rootfs, avoiding a full firmware/bootloader path for fast start and

@@ -1,6 +1,6 @@
-# Adds `sodabox` to a nixpkgs package set, built against that set.
+# Adds `minnixsoda` to a nixpkgs package set, built against that set.
 # Usable without flakes, e.g.:
-#   nixpkgs.overlays = [ (import /path/to/sodabox/nix/overlay.nix) ];
+#   nixpkgs.overlays = [ (import /path/to/minnixsoda/nix/overlay.nix) ];
 final: _prev: {
-  sodabox = final.callPackage ./package.nix { };
+  minnixsoda = final.callPackage ./package.nix { };
 }

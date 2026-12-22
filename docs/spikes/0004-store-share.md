@@ -53,7 +53,7 @@ each mechanism.
 
 ## Decision & rationale
 
-**Default: erofs image.** For sodabox's model — guests are **declaratively-built,
+**Default: erofs image.** For minnixsoda's model — guests are **declaratively-built,
 fixed NixOS closures** (ADR-0002/0010) — erofs is the better fit:
 
 - Trivially **rootless**, **no daemon**, **no shared memory**, **RO by

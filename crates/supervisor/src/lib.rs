@@ -19,7 +19,7 @@ pub mod ssh_forward;
 pub mod supervise;
 pub mod udp_inject;
 
-use sodabox_common::policy::VmPolicy;
+use minnixsoda_common::policy::VmPolicy;
 
 pub struct Supervisor {
     vm: String,

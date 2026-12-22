@@ -11,10 +11,10 @@
 # and asserts the SSH path is already working the moment the command returns.
 #
 # Like persist-modes, the guest is prebuilt here (the test VM has no network)
-# and handed to sodabox through its SODABOX_NIX_BUILD seam. Needs nested
+# and handed to minnixsoda through its MINNIXSODA_NIX_BUILD seam. Needs nested
 # virtualization on the build host.
 # Run: nix build .#checks.x86_64-linux.start-ssh-ready
-{ nixpkgs, sodabox }:
+{ nixpkgs, minnixsoda }:
 { pkgs, lib, ... }:
 let
   guest = import ../guest/mkGuest.nix {
@@ -27,17 +27,17 @@ let
     printf '%s\n' ${guest.kernel} ${guest.initrd} ${guest.store} ${guest.toplevel}
   '';
 
-  # sodabox as the unprivileged user, with a short runtime dir (unix socket
+  # minnixsoda as the unprivileged user, with a short runtime dir (unix socket
   # paths must stay under SUN_LEN).
   sb = pkgs.writeShellScriptBin "sb" ''
     exec ${pkgs.util-linux}/bin/runuser -u alice -- env \
       HOME=/home/alice XDG_RUNTIME_DIR=/run/sb \
-      SODABOX_NIX_BUILD=${fakeNixBuild} \
-      ${lib.getExe sodabox} "$@"
+      MINNIXSODA_NIX_BUILD=${fakeNixBuild} \
+      ${lib.getExe minnixsoda} "$@"
   '';
 in
 {
-  name = "sodabox-start-ssh-ready";
+  name = "minnixsoda-start-ssh-ready";
 
   nodes.machine = {
     virtualisation = {
@@ -62,8 +62,8 @@ in
 
   testScript = ''
     VM = "boot"
-    D = f"/home/alice/.local/share/sodabox/{VM}"
-    RT = "/run/sb/sodabox"
+    D = f"/home/alice/.local/share/minnixsoda/{VM}"
+    RT = "/run/sb/minnixsoda"
 
     machine.wait_for_unit("multi-user.target")
     machine.succeed("test -c /dev/kvm")

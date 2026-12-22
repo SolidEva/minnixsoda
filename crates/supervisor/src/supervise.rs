@@ -42,25 +42,25 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use sodabox_common::allowlist::{Allowlist, Proto, SharedAllowlist};
-use sodabox_common::blocklist::Blocklist;
-use sodabox_common::event::Event;
-use sodabox_common::policy::VmPolicy;
-use sodabox_common::vm::{LaunchDisks, Persist, VmMeta};
-use sodabox_common::{paths, storage};
+use minnixsoda_common::allowlist::{Allowlist, Proto, SharedAllowlist};
+use minnixsoda_common::blocklist::Blocklist;
+use minnixsoda_common::event::Event;
+use minnixsoda_common::policy::VmPolicy;
+use minnixsoda_common::vm::{LaunchDisks, Persist, VmMeta};
+use minnixsoda_common::{paths, storage};
 
-use sodabox_dns::domain::SharedDomainAllowlist;
-use sodabox_dns::events::DnsEvents;
-use sodabox_dns::frontend::DnsFrontend;
-use sodabox_dns::resolver::{readmit_remembered, LocalNames};
-use sodabox_dns::FilteringResolver;
+use minnixsoda_dns::domain::SharedDomainAllowlist;
+use minnixsoda_dns::events::DnsEvents;
+use minnixsoda_dns::frontend::DnsFrontend;
+use minnixsoda_dns::resolver::{readmit_remembered, LocalNames};
+use minnixsoda_dns::FilteringResolver;
 
-use sodabox_gateway::{Gateway, GatewayEvents, ProviderFiles};
+use minnixsoda_gateway::{Gateway, GatewayEvents, ProviderFiles};
 
-use sodabox_proxy::events::EgressEvents;
-use sodabox_proxy::policy::{shared, PolicyDialer};
-use sodabox_proxy::tcp::{self, DirectDialer, LocalService, ServeFuture, TransparentProxy};
-use sodabox_proxy::udp::{self, DirectUdpConnector, TransparentUdpProxy};
+use minnixsoda_proxy::events::EgressEvents;
+use minnixsoda_proxy::policy::{shared, PolicyDialer};
+use minnixsoda_proxy::tcp::{self, DirectDialer, LocalService, ServeFuture, TransparentProxy};
+use minnixsoda_proxy::udp::{self, DirectUdpConnector, TransparentUdpProxy};
 
 use tokio::sync::{broadcast, Notify};
 
@@ -108,7 +108,7 @@ const GATEWAY_PORT: u16 = 80;
 fn gateway_name() -> String {
     format!(
         "{}.{}",
-        sodabox_gateway::SERVICE,
+        minnixsoda_gateway::SERVICE,
         crate::passt::GUEST_SEARCH_DOMAIN
     )
 }
@@ -261,11 +261,11 @@ impl LaunchPlan {
 /// pre-pinned key rides along on the config disk (ADR-0014).
 /// So does the VM's `dotfiles/` copy, when it has one (ADR-0019).
 pub fn build_config_disk_for(name: &str, meta: &VmMeta) -> anyhow::Result<Option<PathBuf>> {
-    let authorized_keys = sodabox_common::ssh::authorized_keys()
+    let authorized_keys = minnixsoda_common::ssh::authorized_keys()
         .map_err(|e| anyhow::anyhow!("assembling authorized_keys: {e}"))?;
     let host_key = match meta.persist {
         Persist::None => Some(
-            sodabox_common::ssh::pinned_guest_host_key(name)
+            minnixsoda_common::ssh::pinned_guest_host_key(name)
                 .map_err(|e| anyhow::anyhow!("preparing the host-held sshd host key: {e}"))?,
         ),
         Persist::Full | Persist::Home => None,
@@ -506,7 +506,7 @@ fn redirect_stdio_to(log: &std::path::Path) -> io::Result<()> {
 }
 
 fn passt_bin() -> std::ffi::OsString {
-    std::env::var_os("SODABOX_PASST").unwrap_or_else(|| "passt".into())
+    std::env::var_os("MINNIXSODA_PASST").unwrap_or_else(|| "passt".into())
 }
 
 /// Arrange for `SIGKILL` when this process's parent dies (`PR_SET_PDEATHSIG`).
@@ -647,7 +647,7 @@ async fn serve(
     // proxies, the resolver and the control socket, with its events routed
     // onto the same ring so the CLI/TUI and the audit log both see them. Its
     // sweep starts below, once the resolver's domain rules exist.
-    let pending = sodabox_common::request::shared().with_events(event_sink.clone().as_sink());
+    let pending = minnixsoda_common::request::shared().with_events(event_sink.clone().as_sink());
     pending.set_blocklist(
         Blocklist::from_policy(&plan.policy).map_err(|e| anyhow::anyhow!("invalid policy: {e}"))?,
     );
@@ -670,7 +670,7 @@ async fn serve(
         Gateway::new(
             &plan.name,
             &plan.policy,
-            sodabox_common::quota::Ledger::for_vm(&plan.name),
+            minnixsoda_common::quota::Ledger::for_vm(&plan.name),
             Arc::new(files),
             event_sink.clone(),
         )
@@ -743,7 +743,7 @@ async fn serve(
     let local_names = resolver.local_names();
     sync_gateway_name(
         &local_names,
-        gateway.is_some() && sodabox_gateway::is_reachable(&plan.policy),
+        gateway.is_some() && minnixsoda_gateway::is_reachable(&plan.policy),
     );
     let mut dns_task = tokio::spawn(DnsFrontend::from_std(udp_std)?.serve(resolver));
 
@@ -946,7 +946,7 @@ impl GatewayEvents for BroadcastEvents {
 /// never passes through it. Each holder re-checks the rules on its way out, so
 /// a rule removed in between still fails closed.
 fn release_covered(
-    pending: &sodabox_common::request::PendingRequests,
+    pending: &minnixsoda_common::request::PendingRequests,
     allowlist: &SharedAllowlist,
     domains: &SharedDomainAllowlist,
 ) {
@@ -1003,13 +1003,13 @@ impl LocalService for GatewayService {
                 gateway.serve_conn(client).await;
             } else {
                 events.emit(Event::Egress {
-                    ts: sodabox_common::event::now_ts(),
-                    verdict: sodabox_common::event::Verdict::Blocked,
+                    ts: minnixsoda_common::event::now_ts(),
+                    verdict: minnixsoda_common::event::Verdict::Blocked,
                     proto: "tcp".to_string(),
                     daddr: GATEWAY_IP.to_string(),
                     dport: GATEWAY_PORT,
                     rule: None,
-                    reason: Some(sodabox_common::event::RefusalReason::NoAccess),
+                    reason: Some(minnixsoda_common::event::RefusalReason::NoAccess),
                 });
             }
         })
@@ -1040,7 +1040,7 @@ pub struct SupervisorState {
     local_names: LocalNames,
     /// Parked egress requests (ADR-0021): the same table the proxies and the
     /// resolver hold undecided traffic against.
-    pending: Option<sodabox_common::request::PendingRequests>,
+    pending: Option<minnixsoda_common::request::PendingRequests>,
 }
 
 impl SupervisorState {
@@ -1064,7 +1064,7 @@ impl SupervisorState {
 
     /// Attach the pending-request table (ADR-0021), so the control socket can
     /// resolve and list what the proxies and resolver hold.
-    pub fn with_pending(mut self, pending: sodabox_common::request::PendingRequests) -> Self {
+    pub fn with_pending(mut self, pending: minnixsoda_common::request::PendingRequests) -> Self {
         self.pending = Some(pending);
         self
     }
@@ -1140,7 +1140,7 @@ impl ControlHandler for SupervisorState {
         }
         sync_gateway_name(
             &self.local_names,
-            self.gateway.is_some() && sodabox_gateway::is_reachable(&policy),
+            self.gateway.is_some() && minnixsoda_gateway::is_reachable(&policy),
         );
         let mut p = self
             .policy
@@ -1152,7 +1152,7 @@ impl ControlHandler for SupervisorState {
         // Tell subscribers (the TUI re-fetches the rules on a new version). No
         // subscriber is not an error.
         let _ = self.events.send(Event::Policy {
-            ts: sodabox_common::event::now_ts(),
+            ts: minnixsoda_common::event::now_ts(),
             version,
         });
         Ok(())
@@ -1192,11 +1192,11 @@ impl ControlHandler for SupervisorState {
         }
     }
 
-    fn request_list(&self) -> Vec<sodabox_common::request::PendingRequest> {
+    fn request_list(&self) -> Vec<minnixsoda_common::request::PendingRequest> {
         self.pending.as_ref().map(|p| p.list()).unwrap_or_default()
     }
 
-    fn quota_get(&self) -> Result<sodabox_common::quota::Balances, String> {
+    fn quota_get(&self) -> Result<minnixsoda_common::quota::Balances, String> {
         self.gateway()?.balances()
     }
 
@@ -1208,9 +1208,9 @@ impl ControlHandler for SupervisorState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sodabox_common::event::{Event, Verdict};
-    use sodabox_common::policy::{Rule, VmPolicy};
-    use sodabox_dns::domain::{self, DomainAllowlist};
+    use minnixsoda_common::event::{Event, Verdict};
+    use minnixsoda_common::policy::{Rule, VmPolicy};
+    use minnixsoda_dns::domain::{self, DomainAllowlist};
 
     /// An empty shared domain allowlist for wiring [`SupervisorState`] in tests.
     fn empty_domains() -> SharedDomainAllowlist {
@@ -1306,7 +1306,7 @@ mod tests {
         // proxies/resolver hold against. Idempotent on unknown ids.
         let (tx, _rx) = broadcast::channel(4);
         let al = shared(Allowlist::from_policy(&VmPolicy::default()).unwrap());
-        let pending = sodabox_common::request::shared();
+        let pending = minnixsoda_common::request::shared();
         let state = SupervisorState::new(VmPolicy::default(), al, empty_domains(), tx)
             .with_pending(pending.clone());
 
@@ -1317,7 +1317,7 @@ mod tests {
         state.request_resolve(info.id, true).unwrap();
         assert_eq!(
             rx.try_recv(),
-            Ok(sodabox_common::request::RequestVerdict::Approved)
+            Ok(minnixsoda_common::request::RequestVerdict::Approved)
         );
         assert!(state.request_list().is_empty());
 
@@ -1354,7 +1354,7 @@ mod tests {
         assert_eq!(cap, 7168);
         assert!(cap as u64 * 2 + FD_RESERVE <= FD_BUDGET);
         // More fds than the UDP flows alone need must stay reserved.
-        assert!(FD_RESERVE > sodabox_proxy::udp::MAX_FLOWS as u64);
+        assert!(FD_RESERVE > minnixsoda_proxy::udp::MAX_FLOWS as u64);
         // A low hard limit: the floor, with the accept loop as the safety net.
         assert_eq!(max_tcp_connections(1024), MIN_TCP_CONNECTIONS);
         assert_eq!(max_tcp_connections(0), MIN_TCP_CONNECTIONS);
@@ -1362,9 +1362,9 @@ mod tests {
 
     #[test]
     fn sweep_releases_only_what_the_rules_now_cover() {
-        use sodabox_common::allowlist::{EphemeralEntry, PortSpec};
-        use sodabox_common::policy::DomainScope;
-        use sodabox_common::request::RequestVerdict::Approved;
+        use minnixsoda_common::allowlist::{EphemeralEntry, PortSpec};
+        use minnixsoda_common::policy::DomainScope;
+        use minnixsoda_common::request::RequestVerdict::Approved;
 
         let policy = VmPolicy {
             rules: vec![
@@ -1382,7 +1382,7 @@ mod tests {
         };
         let al = shared(Allowlist::from_policy(&VmPolicy::default()).unwrap());
         let domains = empty_domains();
-        let pending = sodabox_common::request::shared();
+        let pending = minnixsoda_common::request::shared();
 
         let (_, mut tcp_443) = pending.hold("tcp", "203.0.113.5", Some(443));
         let (_, mut tcp_80) = pending.hold("tcp", "203.0.113.5", Some(80));
@@ -1426,8 +1426,8 @@ mod tests {
     /// cover stay for the user to decide.
     #[test]
     fn a_domain_rule_releases_the_rows_of_its_remembered_name() {
-        use sodabox_common::policy::DomainScope;
-        use sodabox_common::request::RequestVerdict::Approved;
+        use minnixsoda_common::policy::DomainScope;
+        use minnixsoda_common::request::RequestVerdict::Approved;
 
         let policy = VmPolicy {
             rules: vec![Rule::Domain {
@@ -1440,7 +1440,7 @@ mod tests {
         };
         let al = shared(Allowlist::from_policy(&VmPolicy::default()).unwrap());
         let domains = empty_domains();
-        let pending = sodabox_common::request::shared();
+        let pending = minnixsoda_common::request::shared();
         {
             let (al, domains) = (al.clone(), domains.clone());
             pending.set_readmit(Arc::new(move |name, dst, proto| {
@@ -1514,12 +1514,12 @@ mod tests {
 
     #[tokio::test]
     async fn policy_set_applies_the_blocklist_and_a_bad_one_changes_nothing() {
-        use sodabox_common::policy::BlocklistEntry;
-        use sodabox_common::request::RequestVerdict;
+        use minnixsoda_common::policy::BlocklistEntry;
+        use minnixsoda_common::request::RequestVerdict;
 
         let (tx, _rx) = broadcast::channel(4);
         let al = shared(Allowlist::from_policy(&VmPolicy::default()).unwrap());
-        let pending = sodabox_common::request::shared();
+        let pending = minnixsoda_common::request::shared();
         let state = SupervisorState::new(VmPolicy::default(), al.clone(), empty_domains(), tx)
             .with_pending(pending.clone());
         let entry = |cidr: &str| BlocklistEntry::Ip {
@@ -1571,11 +1571,11 @@ mod tests {
     /// an entry covers, so a row covered by both is approved.
     #[tokio::test]
     async fn the_sweep_order_lets_an_allow_win_over_a_blocklist_entry() {
-        use sodabox_common::blocklist::Blocklist;
-        use sodabox_common::policy::{BlocklistEntry, DomainScope};
-        use sodabox_common::request::RequestVerdict;
+        use minnixsoda_common::blocklist::Blocklist;
+        use minnixsoda_common::policy::{BlocklistEntry, DomainScope};
+        use minnixsoda_common::request::RequestVerdict;
 
-        let pending = sodabox_common::request::shared();
+        let pending = minnixsoda_common::request::shared();
         let (_, mut held) = pending.hold("dns", "both.test", None);
         let policy = VmPolicy {
             rules: vec![Rule::Resolve {
@@ -1591,8 +1591,8 @@ mod tests {
             ..VmPolicy::default()
         };
         let al = shared(Allowlist::from_policy(&policy).unwrap());
-        let domains = sodabox_dns::domain::shared(
-            sodabox_dns::domain::DomainAllowlist::from_policy(&policy).unwrap(),
+        let domains = minnixsoda_dns::domain::shared(
+            minnixsoda_dns::domain::DomainAllowlist::from_policy(&policy).unwrap(),
         );
         pending.set_blocklist(Blocklist::from_policy(&policy).unwrap());
 
@@ -1607,11 +1607,11 @@ mod tests {
         impl GatewayEvents for NoEvents {
             fn emit(&self, _: Event) {}
         }
-        let dir = std::env::temp_dir().join(format!("sodabox-sup-gw-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("minnixsoda-sup-gw-{}", std::process::id()));
         let gateway = Gateway::new(
             "vm1",
             &VmPolicy::default(),
-            sodabox_common::quota::Ledger::at(dir.join("quota.jsonl")),
+            minnixsoda_common::quota::Ledger::at(dir.join("quota.jsonl")),
             Arc::new(ProviderFiles::for_vm("vm1").unwrap()),
             Arc::new(NoEvents),
         )
@@ -1696,7 +1696,7 @@ mod tests {
             version: 1,
             rules: vec![Rule::Domain {
                 name: "example.com".into(),
-                scope: sodabox_common::policy::DomainScope::Subdomains,
+                scope: minnixsoda_common::policy::DomainScope::Subdomains,
                 ports: None,
                 proto: None,
             }],

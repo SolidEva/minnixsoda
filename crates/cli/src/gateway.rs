@@ -9,12 +9,12 @@
 use clap::Subcommand;
 use clap_complete::engine::ArgValueCandidates;
 
-use sodabox_common::event::now_ts;
-use sodabox_common::policy::{MergeReport, ModelChange, QuotaMode, VmPolicy};
-use sodabox_common::protocol::{Request, Response};
-use sodabox_common::provider::{self, Provenance, Provider};
-use sodabox_common::quota::{self, Balances, Entry, Ledger, Reason};
-use sodabox_supervisor::control::ControlClient;
+use minnixsoda_common::event::now_ts;
+use minnixsoda_common::policy::{MergeReport, ModelChange, QuotaMode, VmPolicy};
+use minnixsoda_common::protocol::{Request, Response};
+use minnixsoda_common::provider::{self, Provenance, Provider};
+use minnixsoda_common::quota::{self, Balances, Entry, Ledger, Reason};
+use minnixsoda_supervisor::control::ControlClient;
 
 use crate::{apply_edit, complete, is_not_running, resolve_vm, rt};
 
@@ -155,7 +155,7 @@ pub fn warn_missing_providers(vm: &str, policy: &VmPolicy) {
         match provenance {
             Provenance::Host => println!(
                 "warning: no provider '{p}' declared in the host config yet; \
-                 add sodabox.providers.{p} and rebuild"
+                 add minnixsoda.providers.{p} and rebuild"
             ),
             Provenance::User => println!(
                 "warning: no provider '{p}' on this host yet; add {}",
@@ -180,7 +180,7 @@ pub fn gateway(action: GatewayAction) -> anyhow::Result<()> {
             return Ok(None);
         }
         let policy = file.policy().map_err(|e| anyhow::anyhow!(e))?;
-        if enable && !policy.allows_service(sodabox_common::policy::INFERENCE_SERVICE) {
+        if enable && !policy.allows_service(minnixsoda_common::policy::INFERENCE_SERVICE) {
             println!(
                 "note: the guest can't reach it yet; grant access with `soda allow service inference --vm {vm}`"
             );
@@ -242,7 +242,7 @@ const MODELS_SHOWN: usize = 20;
 /// `soda provider test <name> [--model X]`: the credential, the endpoint and
 /// the model list, one line each; fails (non-zero exit) at the first problem.
 fn provider_test(name: &str, model: Option<&str>) -> anyhow::Result<()> {
-    use sodabox_gateway::probe::{self, ProbeError};
+    use minnixsoda_gateway::probe::{self, ProbeError};
 
     let (p, provenance) = Provider::resolve(name).map_err(|e| anyhow::anyhow!(e))?;
     println!(
@@ -431,7 +431,7 @@ fn set_mode(vm: &str, alias: Option<String>, mode: QuotaMode) -> anyhow::Result<
 }
 
 fn grant(vm: &str, alias: &str, tokens: &str) -> anyhow::Result<()> {
-    if !sodabox_common::vm::VmMeta::path(vm).is_file() {
+    if !minnixsoda_common::vm::VmMeta::path(vm).is_file() {
         anyhow::bail!("no such VM '{vm}' — run `soda create {vm}` first");
     }
     let n = quota::parse_tokens(tokens).map_err(|e| anyhow::anyhow!(e))?;
@@ -492,7 +492,7 @@ fn show(vm: &str) -> anyhow::Result<()> {
 
 fn print_balances(policy: &VmPolicy, balances: &Balances) {
     let gateway = policy.gateway.as_ref().is_some_and(|g| g.enabled);
-    let access = policy.allows_service(sodabox_common::policy::INFERENCE_SERVICE);
+    let access = policy.allows_service(minnixsoda_common::policy::INFERENCE_SERVICE);
     println!(
         "gateway: {}, guest access: {}",
         if gateway { "enabled" } else { "disabled" },

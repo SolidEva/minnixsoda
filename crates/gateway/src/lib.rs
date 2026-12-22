@@ -36,10 +36,10 @@ use serde_json::{json, Value};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::Semaphore;
 
-use sodabox_common::event::{now_ts, Event, Tokens, Verdict};
-use sodabox_common::policy::VmPolicy;
-use sodabox_common::provider::{Provider, ProviderApi};
-use sodabox_common::quota::{Balances, Ledger};
+use minnixsoda_common::event::{now_ts, Event, Tokens, Verdict};
+use minnixsoda_common::policy::VmPolicy;
+use minnixsoda_common::provider::{Provider, ProviderApi};
+use minnixsoda_common::quota::{Balances, Ledger};
 
 use crate::api::{Api, ErrorKind, Route};
 use crate::body::MeteredBody;
@@ -51,7 +51,7 @@ pub type BoxError = Box<dyn std::error::Error + Send + Sync>;
 type GwBody = UnsyncBoxBody<Bytes, BoxError>;
 
 /// The service name a `service` rule grants access to.
-pub const SERVICE: &str = sodabox_common::policy::INFERENCE_SERVICE;
+pub const SERVICE: &str = minnixsoda_common::policy::INFERENCE_SERVICE;
 
 /// Largest request body accepted. Agents send their whole context with each
 /// request, so this is generous.
@@ -94,7 +94,7 @@ impl ProviderFiles {
     /// switch never touches a running VM).
     pub fn for_vm(vm: &str) -> Result<ProviderFiles, String> {
         Ok(ProviderFiles {
-            dir: sodabox_common::provider::Provenance::for_vm(vm)?.dir(),
+            dir: minnixsoda_common::provider::Provenance::for_vm(vm)?.dir(),
         })
     }
 }
@@ -236,11 +236,11 @@ async fn handle(inner: Arc<Inner>, req: Request<Incoming>) -> Result<Response<Gw
     let path = req.uri().path().to_string();
     let Some(route) = Route::find(req.method(), &path) else {
         let api = Route::api_of_path(&path);
-        let msg = format!("sodabox gateway: no endpoint {} {path}", req.method());
+        let msg = format!("minnixsoda gateway: no endpoint {} {path}", req.method());
         return Ok(error_response(api, ErrorKind::NotFound, &msg));
     };
     Ok(match route {
-        Route::Root => text_response(StatusCode::OK, "sodabox inference gateway\n"),
+        Route::Root => text_response(StatusCode::OK, "minnixsoda inference gateway\n"),
         Route::OpenaiModels | Route::OllamaTags => {
             let api = route.api();
             json_response(
@@ -353,7 +353,7 @@ impl Inner {
             .alias(&name)
         })?;
         let provider = self.providers.get(&alias.provider).map_err(|e| {
-            Refusal::new(ErrorKind::Config, format!("sodabox gateway: {e}")).alias(&name)
+            Refusal::new(ErrorKind::Config, format!("minnixsoda gateway: {e}")).alias(&name)
         })?;
         if !api.serves(provider.spec.api) {
             return Err(Refusal::new(
@@ -377,7 +377,7 @@ impl Inner {
         }
 
         let secret = self.creds.get(&provider).await.map_err(|e| {
-            Refusal::new(ErrorKind::Config, format!("sodabox gateway: {e}")).alias(&name)
+            Refusal::new(ErrorKind::Config, format!("minnixsoda gateway: {e}")).alias(&name)
         })?;
         let url = format!(
             "{}{}",
@@ -396,7 +396,7 @@ impl Inner {
             upstream = upstream.header(ACCEPT, accept);
         }
         if let Some((header, value)) = auth_header(&provider, secret.as_deref()).map_err(|e| {
-            Refusal::new(ErrorKind::Config, format!("sodabox gateway: {e}")).alias(&name)
+            Refusal::new(ErrorKind::Config, format!("minnixsoda gateway: {e}")).alias(&name)
         })? {
             upstream = upstream.header(header, value);
         }
@@ -483,7 +483,7 @@ impl Inner {
         book.ensure_initialized(alias, initial).map_err(|e| {
             Refusal::new(
                 ErrorKind::Config,
-                format!("sodabox gateway: writing quota ledger: {e}"),
+                format!("minnixsoda gateway: writing quota ledger: {e}"),
             )
             .alias(alias)
         })?;
@@ -495,7 +495,7 @@ impl Inner {
             return Err(Refusal::new(
                 ErrorKind::QuotaExhausted,
                 format!(
-                    "sodabox: token quota for '{alias}' on VM '{vm}' is used up. \
+                    "minnixsoda: token quota for '{alias}' on VM '{vm}' is used up. \
                      Grant more on the host: soda quota grant {alias} <tokens> --vm {vm}",
                     vm = self.vm
                 ),
@@ -512,7 +512,7 @@ fn http_client() -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
         .connect_timeout(CONNECT_TIMEOUT)
         .read_timeout(READ_TIMEOUT)
-        .user_agent("sodabox-gateway")
+        .user_agent("minnixsoda-gateway")
         // A redirect could carry the credential to another host.
         .redirect(reqwest::redirect::Policy::none())
         .build()

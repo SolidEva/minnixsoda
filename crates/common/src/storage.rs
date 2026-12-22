@@ -22,17 +22,17 @@ pub const DATA_IMG: &str = "data.img";
 /// ADR-0014).
 pub const HOME_IMG: &str = "home.img";
 
-/// `$XDG_DATA_HOME/sodabox/<vm>/data.img`.
+/// `$XDG_DATA_HOME/minnixsoda/<vm>/data.img`.
 pub fn data_img_path(vm: &str) -> PathBuf {
     paths::data_dir(vm).join(DATA_IMG)
 }
 
-/// `$XDG_DATA_HOME/sodabox/<vm>/home.img`.
+/// `$XDG_DATA_HOME/minnixsoda/<vm>/home.img`.
 pub fn home_img_path(vm: &str) -> PathBuf {
     paths::data_dir(vm).join(HOME_IMG)
 }
 
-/// `$XDG_DATA_HOME/sodabox/<vm>/data.img.lock` — the advisory lock guarding the
+/// `$XDG_DATA_HOME/minnixsoda/<vm>/data.img.lock` — the advisory lock guarding the
 /// data disk against double-attach (ADR-0008; see [`DataImgLock`]).
 pub fn data_img_lock_path(vm: &str) -> PathBuf {
     paths::data_dir(vm).join("data.img.lock")
@@ -307,7 +307,7 @@ mod tests {
     fn scratch(name: &str) -> PathBuf {
         let mut p = std::env::temp_dir();
         p.push(format!(
-            "sodabox-storage-test-{}-{}",
+            "minnixsoda-storage-test-{}-{}",
             std::process::id(),
             name
         ));

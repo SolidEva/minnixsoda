@@ -1,5 +1,5 @@
 //! Git-native host↔guest sync transport (ADR-0013). The host's git treats the
-//! VM as a remote via git's `ext::` helper, which re-invokes `sodabox
+//! VM as a remote via git's `ext::` helper, which re-invokes `minnixsoda
 //! git-proxy` once per push/fetch — so, unlike a baked-in `ssh://` URL, the
 //! remote URL hard-codes no port and cannot go stale: the live endpoint is read
 //! from the VM's runtime dir on every push/fetch ([`crate::ssh::SshEndpoint`],
@@ -10,14 +10,14 @@ use std::ffi::OsString;
 
 /// Environment override for the `git` binary (pinned on PATH by the
 /// packaging wrapper, ADR-0010). Defaults to `git`.
-const GIT_ENV: &str = "SODABOX_GIT";
+const GIT_ENV: &str = "MINNIXSODA_GIT";
 
-/// The `git` binary to drive (`$SODABOX_GIT` or `git`).
+/// The `git` binary to drive (`$MINNIXSODA_GIT` or `git`).
 pub fn git_bin() -> OsString {
     std::env::var_os(GIT_ENV).unwrap_or_else(|| "git".into())
 }
 
-/// The `ext::` URL sodabox configures for VM `vm`/user `user`. Per
+/// The `ext::` URL minnixsoda configures for VM `vm`/user `user`. Per
 /// git-remote-ext(1): command and arguments are split on *unescaped* spaces
 /// (no shell involved — quoting does nothing), and `%S` is substituted with
 /// the long service name (`git-upload-pack`/`git-receive-pack`) wherever it

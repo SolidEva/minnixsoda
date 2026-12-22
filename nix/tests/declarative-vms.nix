@@ -24,14 +24,14 @@
 # probes against a listener on the machine itself: the guest may reach the
 # allowed port and not the blocklisted one; the runtime editing verbs
 # (`soda allow`, `policy edit`) are refused with a pointer at
-# `sodabox.vms.agent.policy`; a poison `policy.toml` written into the data
+# `minnixsoda.vms.agent.policy`; a poison `policy.toml` written into the data
 # dir is not consulted (a restart keeps enforcing the definition); and a
 # host-config policy change reaches a running VM only via `soda policy
 # push` — the switch never touches it — and at the next start on its own.
 #
 # Like persist-modes/start-ssh-ready, the test VM has no network, so the
 # guest cannot be nix-built at `start` time: it is prebuilt here and handed
-# to sodabox through its SODABOX_NIX_BUILD seam. The prebuilt guest is a
+# to minnixsoda through its MINNIXSODA_NIX_BUILD seam. The prebuilt guest is a
 # *stand-in* built from the shared fixture (./guest), not from the
 # definition's rendered input — what the CLI *resolves* is still proven
 # here: the stub records its argv, so the test asserts the build was pointed
@@ -54,7 +54,7 @@
 # test VM). Run: nix build .#checks.x86_64-linux.declarative-vms
 {
   nixpkgs,
-  sodabox,
+  minnixsoda,
 }:
 {
   pkgs,
@@ -110,7 +110,7 @@ let
     nixpkgs = nixpkgs.outPath;
   };
 
-  # The SODABOX_NIX_BUILD seam (see persist-modes): print the prebuilt guest
+  # The MINNIXSODA_NIX_BUILD seam (see persist-modes): print the prebuilt guest
   # in `nix-build -A kernel -A initrd -A store -A toplevel` order — and
   # record the argv, so the test can assert which guest dir the CLI
   # resolved for the build.
@@ -119,13 +119,13 @@ let
     printf '%s\n' ${guest.kernel} ${guest.initrd} ${guest.store} ${guest.toplevel}
   '';
 
-  # sodabox as the unprivileged user (it is rootless by design), with a short
+  # minnixsoda as the unprivileged user (it is rootless by design), with a short
   # runtime dir (unix socket paths must stay under SUN_LEN).
   sb = pkgs.writeShellScriptBin "sb" ''
     exec ${pkgs.util-linux}/bin/runuser -u alice -- env \
       HOME=/home/alice XDG_RUNTIME_DIR=/run/sb \
-      SODABOX_NIX_BUILD=${fakeNixBuild} \
-      ${lib.getExe sodabox} "$@"
+      MINNIXSODA_NIX_BUILD=${fakeNixBuild} \
+      ${lib.getExe minnixsoda} "$@"
   '';
 
   # The same CLI as a second unprivileged user (bob): a declared VM is
@@ -134,11 +134,11 @@ let
   sbb = pkgs.writeShellScriptBin "sbb" ''
     exec ${pkgs.util-linux}/bin/runuser -u bob -- env \
       HOME=/home/bob XDG_RUNTIME_DIR=/run/sbb \
-      ${lib.getExe sodabox} "$@"
+      ${lib.getExe minnixsoda} "$@"
   '';
 in
 {
-  name = "sodabox-declarative-vms";
+  name = "minnixsoda-declarative-vms";
 
   nodes.machine = {
     virtualisation = {
@@ -153,7 +153,7 @@ in
 
     imports = [ (import ../nixos-module.nix) ];
 
-    sodabox.vms.${vmName} = vmConfig // {
+    minnixsoda.vms.${vmName} = vmConfig // {
       # The declared egress policy (ADR-0006/0022): the guest may reach the
       # probe target on 8099, and 8098 is on the blocklist — refused
       # without parking, so the probes below are fast and deterministic.
@@ -188,7 +188,7 @@ in
     # verbs are refused, and the one surviving runtime verb, `quota
     # grant`, writes the ledger. Same stand-in guest and sizes as
     # agent's.
-    sodabox.vms.gwd = vmConfig // {
+    minnixsoda.vms.gwd = vmConfig // {
       gateway = {
         enable = true;
         models = [
@@ -206,7 +206,7 @@ in
     # ls` marks it `host`, `provider show` resolves it — and that a
     # declared VM does not resolve providers from the user's own dir (the
     # gateway e2e for that is inference-gateway's).
-    sodabox.providers.example = {
+    minnixsoda.providers.example = {
       description = "an example provider, never dialed in this test";
       api = "openai";
       baseUrl = "https://example.invalid/v1";
@@ -221,7 +221,7 @@ in
     # Its policy also grows an allow rule for the blocklisted 8098 — an
     # allow rule wins over a blocklist entry, and the push subtest below
     # proves a running VM sees the change only via `soda policy push`.
-    specialisation.resized.configuration.sodabox.vms.${vmName} = {
+    specialisation.resized.configuration.minnixsoda.vms.${vmName} = {
       mem = lib.mkForce "2048M";
       policy.rules = [
         {
@@ -273,9 +273,9 @@ in
     import shlex
 
     VM = "agent"
-    D = "/home/alice/.local/share/sodabox"
+    D = "/home/alice/.local/share/minnixsoda"
     VMDIR = f"{D}/{VM}"
-    DEF = f"/etc/sodabox/vms/{VM}"
+    DEF = f"/etc/minnixsoda/vms/{VM}"
     ARGS_LOG = "/tmp/sb-nix-build-args.log"
 
     machine.wait_for_unit("multi-user.target")
@@ -303,7 +303,7 @@ in
     # The declared gateway, called from inside the guest the way a client
     # would (ADR-0020): the reserved name resolves only through the
     # proxy's DNS. Returns (status, response text).
-    GW_URL = "http://inference.sodabox.internal"
+    GW_URL = "http://inference.minnixsoda.internal"
 
     def gw_request(vm, path, body):
         out = guest_vm(
@@ -343,7 +343,7 @@ in
         row = next(r for r in rows if r[0] == VM)
         return listing, row
 
-    with subtest("the module rendered the definition under /etc/sodabox"):
+    with subtest("the module rendered the definition under /etc/minnixsoda"):
         definition = machine.succeed(f"cat {DEF}/definition.toml")
         assert 'name = "agent"' in definition, definition
         assert 'cpus = 1' in definition and 'mem = "1024M"' in definition, definition
@@ -357,7 +357,7 @@ in
         assert pin == "${nixpkgs.outPath}", pin
 
     with subtest("a declared provider is visible to the CLI as host"):
-        provider = machine.succeed("cat /etc/sodabox/providers/example.toml")
+        provider = machine.succeed("cat /etc/minnixsoda/providers/example.toml")
         assert 'api = "openai"' in provider, provider
         assert 'base_url = "https://example.invalid/v1"' in provider, provider
         assert 'env = "EXAMPLE_KEY"' in provider, provider
@@ -374,7 +374,7 @@ in
 
     with subtest("the declared policy renders read-only and shows with provenance"):
         pol = machine.succeed(f"cat {DEF}/policy.toml")
-        assert pol.startswith("# sodabox egress policy"), pol
+        assert pol.startswith("# minnixsoda egress policy"), pol
         assert 'cidr = "10.0.2.99"' in pol and 'ports = "8099"' in pol, pol
         assert 'ports = "8098"' in pol, pol
         shown = machine.succeed("sb policy show --vm agent")
@@ -385,7 +385,7 @@ in
     with subtest("runtime policy edits are refused, pointing at the host config"):
         out = machine.fail("sb allow ip 10.9.9.9 --vm agent 2>&1")
         assert "is declared in the host config" in out, out
-        assert "sodabox.vms.agent.policy" in out, out
+        assert "minnixsoda.vms.agent.policy" in out, out
         # Refused before any write: no data-dir policy appears.
         machine.succeed(f"test ! -e {VMDIR}/policy.toml")
         out = machine.fail("sb policy edit --vm agent 2>&1")
@@ -486,9 +486,9 @@ in
         # agent's gateway off, so the reserved address answers nothing —
         # and the poison's model alias never shows in a listing.
         out = machine.fail(
-            "sb ssh agent -- 'curl -sS -m 20 http://inference.sodabox.internal/' 2>&1"
+            "sb ssh agent -- 'curl -sS -m 20 http://inference.minnixsoda.internal/' 2>&1"
         )
-        assert "sodabox inference gateway" not in out, out
+        assert "minnixsoda inference gateway" not in out, out
         listing = machine.succeed("sb model ls --vm agent")
         assert "'agent' has no model aliases" in listing, listing
         assert "soda model add" not in listing, listing
@@ -505,7 +505,7 @@ in
         # verbs stay refused — the base owns the settings — while
         # `quota grant`, the one verb that writes state rather than
         # policy, still works (ADR-0022).
-        pol = machine.succeed("cat /etc/sodabox/vms/gwd/policy.toml")
+        pol = machine.succeed("cat /etc/minnixsoda/vms/gwd/policy.toml")
         assert "[gateway]" in pol and "enabled = true" in pol, pol
         # The rule `enable` rendered — exactly once, not also next to a
         # declared one (gwd's policy.rules is empty).
@@ -515,7 +515,7 @@ in
         machine.succeed("sb start gwd --net >/tmp/start-gwd.log 2>&1")
         machine.wait_until_succeeds("sb ssh gwd -- true", timeout=900)
         out = guest_vm("gwd", f"curl -sS -m 20 {GW_URL}/")
-        assert "sodabox inference gateway" in out, out
+        assert "minnixsoda inference gateway" in out, out
         listing = machine.succeed("sb model ls --vm gwd")
         assert "-> example/example-model" in listing, listing
         assert "(openai, limited)" in listing, listing
@@ -548,20 +548,20 @@ in
         assert "ex" in shown and "5000" in shown, shown
         out = machine.fail("sb gateway disable --vm gwd 2>&1")
         assert "is declared in the host config" in out, out
-        assert "sodabox.vms.gwd.policy" in out, out
+        assert "minnixsoda.vms.gwd.policy" in out, out
         out = machine.fail("sb model add nope example/nope --vm gwd 2>&1")
         assert "is declared in the host config" in out, out
         out = machine.fail("sb quota unlimited ex --vm gwd 2>&1")
         assert "is declared in the host config" in out, out
         machine.succeed("sb stop gwd")
         machine.wait_until_succeeds(
-            "flock -n /home/alice/.local/share/sodabox/gwd/data.img.lock true",
+            "flock -n /home/alice/.local/share/minnixsoda/gwd/data.img.lock true",
             timeout=300,
         )
 
     with subtest("a host-config change applies at the next start, state survives"):
         # `nixos-rebuild switch` to the resized generation: activating it is
-        # what swaps the /etc/sodabox symlinks to the new store paths.
+        # what swaps the /etc/minnixsoda symlinks to the new store paths.
         machine.succeed("test -x /run/current-system/specialisation/resized/bin/switch-to-configuration")
         machine.succeed("/run/current-system/specialisation/resized/bin/switch-to-configuration test 2>&1")
         definition = machine.succeed(f"cat {DEF}/definition.toml")

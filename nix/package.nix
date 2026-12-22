@@ -14,7 +14,7 @@
 }:
 
 rustPlatform.buildRustPackage {
-  pname = "sodabox";
+  pname = "minnixsoda";
   version = "0.0.0";
 
   # Rust sources plus guest-default/, profiles/, the logo asset and
@@ -46,8 +46,8 @@ rustPlatform.buildRustPackage {
     installShellFiles
   ];
 
-  # Pin every host tool sodabox drives at runtime (ADR-0010): each call
-  # site reads a SODABOX_* override (bare-name default), so --set-default
+  # Pin every host tool minnixsoda drives at runtime (ADR-0010): each call
+  # site reads a MINNIXSODA_* override (bare-name default), so --set-default
   # gives reproducible pinned paths that a developer can still override.
   # mkfs.erofs (config disk + guest nix-build) and openssh's ssh-keygen/
   # ssh (ADR-0011 host↔guest access) resolve from PATH by their bare
@@ -70,16 +70,16 @@ rustPlatform.buildRustPackage {
       # Ship the guest build tooling (mkGuest.nix + base.nix +
       # erofs-store.nix) so the installed binary can nix-build it at
       # runtime (ADR-0012); nix-build only reads it, so RO store perms are fine.
-      mkdir -p $out/share/sodabox
-      cp -r ${./guest} $out/share/sodabox/guest
+      mkdir -p $out/share/minnixsoda
+      cp -r ${./guest} $out/share/minnixsoda/guest
 
       wrapProgram $out/bin/soda \
-        --set-default SODABOX_GUEST_NIX_DIR    $out/share/sodabox/guest \
-        --set-default SODABOX_CLOUD_HYPERVISOR ${getExe cloud-hypervisor} \
-        --set-default SODABOX_CH_REMOTE        ${getExe' cloud-hypervisor "ch-remote"} \
-        --set-default SODABOX_PASST            ${getExe' passt "passt"} \
-        --set-default SODABOX_NFT              ${getExe' nftables "nft"} \
-        --set-default SODABOX_IP               ${getExe' iproute2 "ip"} \
+        --set-default MINNIXSODA_GUEST_NIX_DIR    $out/share/minnixsoda/guest \
+        --set-default MINNIXSODA_CLOUD_HYPERVISOR ${getExe cloud-hypervisor} \
+        --set-default MINNIXSODA_CH_REMOTE        ${getExe' cloud-hypervisor "ch-remote"} \
+        --set-default MINNIXSODA_PASST            ${getExe' passt "passt"} \
+        --set-default MINNIXSODA_NFT              ${getExe' nftables "nft"} \
+        --set-default MINNIXSODA_IP               ${getExe' iproute2 "ip"} \
         --prefix PATH : ${
           makeBinPath [
             cloud-hypervisor

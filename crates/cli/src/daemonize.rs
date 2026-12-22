@@ -7,7 +7,7 @@
 //! at `/dev/null`, then hands control back to each side:
 //!
 //! - the **child** ([`Daemon::Child`]) goes on to run the supervisor
-//!   ([`sodabox_supervisor::supervise::run_with_log`], which redirects its own
+//!   ([`minnixsoda_supervisor::supervise::run_with_log`], which redirects its own
 //!   stdout/stderr to the VM's `supervisor.log`);
 //! - the **launcher** ([`Daemon::Launcher`]) holds the child's pid so it can wait
 //!   for the VM to come up (its control socket) — or notice the child died first.

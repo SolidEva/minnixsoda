@@ -50,7 +50,7 @@ deleted at stop.
   └─ work/              → bind → /var/work
 /persistent/home/       ← /dev/vdd  home.img  (ext4, x-systemd.makefs, nofail)
   ├─ root/              → bind → /root
-  └─ sodabox/           sshd host key; not mounted
+  └─ minnixsoda/           sshd host key; not mounted
 ```
 
 Both disks are `neededForBoot`, so stage-1 can create the folder layout on them
@@ -90,7 +90,7 @@ owns this identity**:
   trust-on-first-use.
 - The private key ships on the per-launch read-only config disk
   (`ssh/ssh_host_ed25519_key`, 0600). The config image itself is now 0600.
-- The guest unit `sodabox-host-key` installs the key at the sshd path before
+- The guest unit `minnixsoda-host-key` installs the key at the sshd path before
   `sshd-keygen` runs, so generation is skipped.
 
 `full` and `home` keep generating and persisting their key on the home disk, as
@@ -134,14 +134,14 @@ at start.
 
 This is covered automatically by the NixOS integration test
 `nix/tests/persist-modes.nix` (`nix build .#checks.x86_64-linux.persist-modes`;
-needs nested KVM). It runs real sodabox VMs of every mode inside the test VM,
-with the guest prebuilt through the `SODABOX_NIX_BUILD` seam because the test VM
+needs nested KVM). It runs real minnixsoda VMs of every mode inside the test VM,
+with the guest prebuilt through the `MINNIXSODA_NIX_BUILD` seam because the test VM
 is offline.
 
 ## Alternatives considered
 
 - **Mode-gated optional home disk** (vdd only in `home`, signalled via a
-  `sodabox.keep` cmdline flag, with stage-1 waiting for the device and running
+  `minnixsoda.keep` cmdline flag, with stage-1 waiting for the device and running
   mkfs and bind mounts). Rejected: it needs a custom initrd script and extra
   initrd tools to avoid stalling on an absent device. The static two-disk layout
   needs none of that.

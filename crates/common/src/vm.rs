@@ -32,7 +32,7 @@ pub enum Persist {
     /// (ADR-0008).
     #[default]
     Full,
-    /// Only the home disk is kept — `/root` (tool config) and sodabox's own
+    /// Only the home disk is kept — `/root` (tool config) and minnixsoda's own
     /// guest state (the sshd host key); `data.img` is scratch.
     Home,
     /// Nothing guest-side survives: both disks are scratch. The sshd host key is
@@ -268,7 +268,7 @@ impl VmMeta {
             std::fs::create_dir_all(parent)?;
         }
         let body = toml::to_string(self).map_err(io::Error::other)?;
-        std::fs::write(path, format!("# sodabox VM metadata\n{body}"))
+        std::fs::write(path, format!("# minnixsoda VM metadata\n{body}"))
     }
 
     /// The metadata `soda start` boots `vm` with (ADR-0022): a VM declared
@@ -397,7 +397,7 @@ impl VmMeta {
 /// Provenance of a listed VM (ADR-0022): where its shape comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Provenance {
-    /// Declared in the host config (`sodabox.vms.<name>`): the definition is
+    /// Declared in the host config (`minnixsoda.vms.<name>`): the definition is
     /// authoritative for resources and the guest input.
     Declared,
     /// Created imperatively with `soda create`; its `meta.toml` is the whole
@@ -590,7 +590,7 @@ mod tests {
     }
 
     fn scratch_dir(tag: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("sodabox-disks-{tag}-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("minnixsoda-disks-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
@@ -689,7 +689,7 @@ mod tests {
     }
     #[test]
     fn ssh_ports_taken_reads_other_vms_assignments() {
-        let root = std::env::temp_dir().join(format!("sodabox-ports-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("minnixsoda-ports-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         write_vm_port(&root, "alpha", 3522);
         write_vm_port(&root, "beta", 3524);
@@ -722,7 +722,7 @@ mod tests {
 
     #[test]
     fn list_finds_only_vm_dirs_sorted() {
-        let root = std::env::temp_dir().join(format!("sodabox-list-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("minnixsoda-list-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
 
         // Missing root -> empty, not an error.
@@ -744,7 +744,7 @@ mod tests {
     /// A scratch pair of roots for the `list_all` merge tests: `<base>/vms/`
     /// for definitions, `<base>/data/` for state.
     fn merge_roots(tag: &str) -> (PathBuf, PathBuf) {
-        let base = std::env::temp_dir().join(format!("sodabox-merge-{tag}-{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("minnixsoda-merge-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         let (vms, data) = (base.join("vms"), base.join("data"));
         std::fs::create_dir_all(&vms).unwrap();
@@ -840,7 +840,7 @@ mod tests {
     #[test]
     fn list_all_on_missing_roots_is_empty() {
         let base =
-            std::env::temp_dir().join(format!("sodabox-merge-missing-{}", std::process::id()));
+            std::env::temp_dir().join(format!("minnixsoda-merge-missing-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         assert!(
             list_all_in(&base.join("vms"), &base.join("data"))

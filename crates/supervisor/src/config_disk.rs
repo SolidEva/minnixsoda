@@ -16,7 +16,7 @@ use std::path::Path;
 use std::process::Command;
 
 /// Environment override for `mkfs.erofs` (pinned on PATH by the wrapper).
-const MKFS_EROFS_ENV: &str = "SODABOX_MKFS_EROFS";
+const MKFS_EROFS_ENV: &str = "MINNIXSODA_MKFS_EROFS";
 
 fn mkfs_erofs_bin() -> std::ffi::OsString {
     std::env::var_os(MKFS_EROFS_ENV).unwrap_or_else(|| "mkfs.erofs".into())
@@ -75,7 +75,7 @@ pub fn build_config_disk(
     if let Some(dir) = dotfiles {
         // Modes are kept (a 0600 credentials file stays 0600); `--all-root`
         // makes everything root-owned in the guest.
-        sodabox_common::dotfiles::copy_tree(dir, &staging.join("dotfiles"))
+        minnixsoda_common::dotfiles::copy_tree(dir, &staging.join("dotfiles"))
             .map_err(|e| anyhow::anyhow!("staging dotfiles from {}: {e}", dir.display()))?;
     }
 
@@ -136,7 +136,7 @@ mod tests {
             eprintln!("mkfs.erofs not found; skipping");
             return;
         }
-        let dir = std::env::temp_dir().join(format!("sodabox-cfgdisk-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("minnixsoda-cfgdisk-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let out = dir.join("config.img");
 
@@ -146,7 +146,7 @@ mod tests {
 
         build_config_disk(
             &out,
-            "ssh-ed25519 AAAA sodabox\n",
+            "ssh-ed25519 AAAA minnixsoda\n",
             Some("PRIVATE KEY\n"),
             Some(&dotfiles),
         )

@@ -1,14 +1,14 @@
 //! `soda logs <vm>` — print a VM's persisted event log
 //! (ADR-0009). The supervisor appends every stream event as newline-delimited
 //! JSON to `events.log` in the persistent data dir (see
-//! `sodabox_supervisor::eventlog`); this reads that log — including the rotated
+//! `minnixsoda_supervisor::eventlog`); this reads that log — including the rotated
 //! `events.log.1` predecessor — and renders it for post-hoc audit, so it works
 //! whether or not the VM is currently running.
 
 use std::path::Path;
 
-use sodabox_common::event::{DnsVerdict, Event, Verdict};
-use sodabox_common::{paths, vm::VmMeta};
+use minnixsoda_common::event::{DnsVerdict, Event, Verdict};
+use minnixsoda_common::{paths, vm::VmMeta};
 
 /// `soda logs <vm> [-n N] [--json]`. Prints oldest-first. `lines` limits to the
 /// last N records (across both files); `json` prints the JSON lines (see
@@ -197,7 +197,7 @@ fn render_event(ev: &Event) -> String {
                 Some(p) => format!("{destination}:{p}"),
                 None => destination.clone(),
             };
-            let origin = sodabox_common::request::origin_label(*port, via.as_deref())
+            let origin = minnixsoda_common::request::origin_label(*port, via.as_deref())
                 .map(|o| format!(" {o}"))
                 .unwrap_or_default();
             (
@@ -288,7 +288,7 @@ mod tests {
             qname: "evil.test".into(),
             answers: Vec::new(),
             ttl: 0,
-            reason: Some(sodabox_common::event::RefusalReason::Blocklist),
+            reason: Some(minnixsoda_common::event::RefusalReason::Blocklist),
         })
         .unwrap();
         assert!(render(&refused).contains("evil.test (blocklist)"));
@@ -299,7 +299,7 @@ mod tests {
             qname: "example.com".into(),
             answers: Vec::new(),
             ttl: 0,
-            reason: Some(sodabox_common::event::RefusalReason::EntriesLimit),
+            reason: Some(minnixsoda_common::event::RefusalReason::EntriesLimit),
         })
         .unwrap();
         let line = render(&capped);

@@ -1,5 +1,5 @@
 [package]
-name = "sodabox-cli"
+name = "minnixsoda-cli"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,9 +10,9 @@ name = "soda"
 path = "src/main.rs"
 
 [dependencies]
-sodabox-common.workspace = true
-sodabox-supervisor.workspace = true
-sodabox-gateway.workspace = true
+minnixsoda-common.workspace = true
+minnixsoda-supervisor.workspace = true
+minnixsoda-gateway.workspace = true
 tokio.workspace = true
 clap.workspace = true
 clap_complete.workspace = true

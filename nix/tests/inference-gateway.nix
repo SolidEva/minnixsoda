@@ -1,6 +1,6 @@
 # Integration test for the inference gateway (ADR-0020) against a real Ollama
 # server: services.ollama runs on the test VM with qwen3:0.6b loaded from the
-# nix store (./ollama-model.nix), and a real sodabox VM calls it through its
+# nix store (./ollama-model.nix), and a real minnixsoda VM calls it through its
 # gateway the way a client in the guest would.
 #
 # It checks the whole path (guest → passt → TPROXY → gateway → Ollama), both
@@ -21,13 +21,13 @@
 # served request is the proof of which file was read. The runtime verbs
 # that would configure a declared VM's gateway are refused; the
 # rebuild-time cross-checks (a model whose provider is not declared in
-# sodabox.providers, and so on) are module-render's.
+# minnixsoda.providers, and so on) are module-render's.
 #
-# Like persist-modes, the sodabox guest is prebuilt here (the test VM has no
-# network) and handed to sodabox through its SODABOX_NIX_BUILD seam. Needs
+# Like persist-modes, the minnixsoda guest is prebuilt here (the test VM has no
+# network) and handed to minnixsoda through its MINNIXSODA_NIX_BUILD seam. Needs
 # nested virtualization on the build host.
 # Run: nix build .#checks.x86_64-linux.inference-gateway
-{ nixpkgs, sodabox }:
+{ nixpkgs, minnixsoda }:
 { pkgs, lib, ... }:
 let
   model = pkgs.callPackage ./ollama-model.nix { } {
@@ -46,13 +46,13 @@ let
     printf '%s\n' ${guest.kernel} ${guest.initrd} ${guest.store} ${guest.toplevel}
   '';
 
-  # sodabox as the unprivileged user, with a short runtime dir (unix socket
+  # minnixsoda as the unprivileged user, with a short runtime dir (unix socket
   # paths must stay under SUN_LEN).
   sb = pkgs.writeShellScriptBin "sb" ''
     exec ${pkgs.util-linux}/bin/runuser -u alice -- env \
       HOME=/home/alice XDG_RUNTIME_DIR=/run/sb \
-      SODABOX_NIX_BUILD=${fakeNixBuild} \
-      ${lib.getExe sodabox} "$@"
+      MINNIXSODA_NIX_BUILD=${fakeNixBuild} \
+      ${lib.getExe minnixsoda} "$@"
   '';
 
   # Two providers for the same server: Ollama's native API, and its
@@ -80,7 +80,7 @@ let
   '';
 in
 {
-  name = "sodabox-inference-gateway";
+  name = "minnixsoda-inference-gateway";
 
   nodes.machine = {
     virtualisation = {
@@ -102,12 +102,12 @@ in
     # would fail. `soda provider ls` must show the collision host-wins.
     # `ollama-host` is the declared VM's real provider, shadowed in the
     # user's dir by a same-named poison file.
-    sodabox.providers.ollama = {
+    minnixsoda.providers.ollama = {
       description = "poison: the host's same-named shadow of the user's ollama";
       api = "ollama";
       baseUrl = "http://127.0.0.1:1";
     };
-    sodabox.providers.ollama-host = {
+    minnixsoda.providers.ollama-host = {
       description = "Ollama on the test VM, native API (host-declared)";
       api = "ollama";
       baseUrl = "http://127.0.0.1:11434";
@@ -115,9 +115,9 @@ in
 
     # The declared VM (ADR-0022): its gateway, service rule and alias all
     # come from the host config — the runtime verbs that would write them
-    # are refused — and it resolves providers from /etc/sodabox/providers/
+    # are refused — and it resolves providers from /etc/minnixsoda/providers/
     # only, never from alice's own dir, which holds the poison files.
-    sodabox.vms.gwd = {
+    minnixsoda.vms.gwd = {
       cpus = 1;
       mem = "1024M";
       disk = "1G";
@@ -177,8 +177,8 @@ in
     import shlex
 
     VM = "gw"
-    D = f"/home/alice/.local/share/sodabox/{VM}"
-    URL = "http://inference.sodabox.internal"
+    D = f"/home/alice/.local/share/minnixsoda/{VM}"
+    URL = "http://inference.minnixsoda.internal"
 
     def sb(args):
         return machine.succeed(f"sb {args} --vm {VM}")
@@ -236,7 +236,7 @@ in
         ]:
             machine.succeed(
                 f"runuser -u alice -- install -D -m 0644 {src}"
-                f" /home/alice/.config/sodabox/providers/{name}.toml"
+                f" /home/alice/.config/minnixsoda/providers/{name}.toml"
             )
         machine.succeed(f"sb create {VM} --disk 1G --home-disk 256M --cpus 1")
         sb("gateway enable")
@@ -248,7 +248,7 @@ in
         machine.wait_until_succeeds(f"sb ssh {VM} -- true", timeout=900)
 
     with subtest("the guest resolves the gateway and sees only its aliases"):
-        assert "10.0.2.4" in guest("getent hosts inference.sodabox.internal")
+        assert "10.0.2.4" in guest("getent hosts inference.minnixsoda.internal")
         tags = json.loads(guest(f"curl -sf {URL}/api/tags"))
         assert sorted(m["name"] for m in tags["models"]) == ["qwen", "tiny"], tags
         models = json.loads(guest(f"curl -sf {URL}/v1/models"))
@@ -321,7 +321,7 @@ in
         sb("revoke inference")
         # The guest may cache the answer for its TTL (30 s).
         machine.wait_until_succeeds(
-            f"sb ssh {VM} -- '! getent hosts inference.sodabox.internal'", timeout=120
+            f"sb ssh {VM} -- '! getent hosts inference.minnixsoda.internal'", timeout=120
         )
         machine.fail(f"sb ssh {VM} -- 'curl -sf -m 10 http://10.0.2.4/api/tags'")
         logs = machine.succeed(f"sb logs {VM}")
@@ -377,7 +377,7 @@ in
         assert "no such alias" in text, text
         machine.succeed("sb stop gwd")
         machine.wait_until_succeeds(
-            "flock -n /home/alice/.local/share/sodabox/gwd/data.img.lock true",
+            "flock -n /home/alice/.local/share/minnixsoda/gwd/data.img.lock true",
             timeout=300,
         )
   '';

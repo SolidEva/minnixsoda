@@ -38,9 +38,9 @@ use tokio::net::UdpSocket;
 
 use nix::sys::socket::{recvmsg, ControlMessageOwned, MsgFlags, SockaddrIn};
 
-use sodabox_common::allowlist::{Decision, Proto, SharedAllowlist};
-use sodabox_common::event::{Event, RefusalReason, Verdict};
-use sodabox_common::request::{refusal_reason, PendingRequests, RequestVerdict, REQUEST_TTL};
+use minnixsoda_common::allowlist::{Decision, Proto, SharedAllowlist};
+use minnixsoda_common::event::{Event, RefusalReason, Verdict};
+use minnixsoda_common::request::{refusal_reason, PendingRequests, RequestVerdict, REQUEST_TTL};
 
 use crate::events::{now_ts, null_sink, EgressEvents};
 
@@ -473,8 +473,8 @@ async fn relay_replies(
 mod tests {
     use super::*;
     use crate::events::ChannelEvents;
-    use sodabox_common::allowlist::{shared, Allowlist};
-    use sodabox_common::policy::{Rule, VmPolicy};
+    use minnixsoda_common::allowlist::{shared, Allowlist};
+    use minnixsoda_common::policy::{Rule, VmPolicy};
     use std::sync::Mutex;
 
     /// Records injected replies for assertions.
@@ -641,7 +641,7 @@ mod tests {
         let other = SocketAddrV4::new(Ipv4Addr::new(203, 0, 113, 9), 9999);
         let al = allowlist_allowing(other);
         let sink = Arc::new(RecordSink::default());
-        let pending = sodabox_common::request::shared();
+        let pending = minnixsoda_common::request::shared();
         let proxy = TransparentUdpProxy::new(
             listener,
             al.clone(),
@@ -717,7 +717,7 @@ mod tests {
         };
         let al = allowlist_allowing(SocketAddrV4::new(Ipv4Addr::new(203, 0, 113, 9), 9999));
         let sink = Arc::new(RecordSink::default());
-        let pending = sodabox_common::request::shared();
+        let pending = minnixsoda_common::request::shared();
         let proxy = TransparentUdpProxy::new(
             listener,
             al.clone(),

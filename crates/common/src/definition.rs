@@ -1,11 +1,11 @@
 //! Read-only VM definitions, rendered by the NixOS host module (ADR-0022).
 //!
 //! A declared VM's immutable inputs live under the definitions root
-//! ([`crate::paths::system_root`], `/etc/sodabox` by default):
+//! ([`crate::paths::system_root`], `/etc/minnixsoda` by default):
 //! `vms/<name>/definition.toml` holds its shape, and the generated `guest/`
 //! input sits next to it. The module renders both from the host
 //! configuration; they are store paths symlinked into `/etc`, read-only by
-//! construction, and sodabox never writes there. This module is the reading
+//! construction, and minnixsoda never writes there. This module is the reading
 //! side — [`VmDefinition`] is the file contract the NixOS module renders
 //! to, so its serialization is pinned by tests.
 //!
@@ -192,7 +192,7 @@ mod tests {
 
     /// A fresh `vms/` root per test, like `vm.rs`'s `scratch_dir`.
     fn scratch_root(tag: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("sodabox-defs-{tag}-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("minnixsoda-defs-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d

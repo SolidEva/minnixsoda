@@ -1,10 +1,10 @@
 # Architecture Decision Records
 
-This directory records the significant architecture decisions for **sodabox**
+This directory records the significant architecture decisions for **minnixsoda**
 (provisional codename — see below), a rootless, security-focused sandbox that
 runs arbitrary Linux applications inside microVMs with a whitelist-only network.
 
-> **Codename.** `sodabox` is a placeholder used throughout these ADRs for the
+> **Codename.** `minnixsoda` is a placeholder used throughout these ADRs for the
 > project and its CLI binary. Replace once a final name is chosen.
 
 ## Product summary

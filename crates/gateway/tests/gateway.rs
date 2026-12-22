@@ -14,11 +14,11 @@ use hyper_util::rt::TokioIo;
 use serde_json::{json, Value};
 use tokio::net::TcpListener;
 
-use sodabox_common::event::Event;
-use sodabox_common::policy::VmPolicy;
-use sodabox_common::provider::Provider;
-use sodabox_common::quota::Ledger;
-use sodabox_gateway::{Gateway, GatewayEvents, Providers};
+use minnixsoda_common::event::Event;
+use minnixsoda_common::policy::VmPolicy;
+use minnixsoda_common::provider::Provider;
+use minnixsoda_common::quota::Ledger;
+use minnixsoda_gateway::{Gateway, GatewayEvents, Providers};
 
 // ---- fake upstream -------------------------------------------------------
 
@@ -175,7 +175,7 @@ fn provider(name: &str, api: &str, base_url: &str, auth: bool) -> (String, Provi
 }
 
 async fn harness(test: &str, policy: &str, providers: Vec<(String, Provider)>) -> Harness {
-    let dir = std::env::temp_dir().join(format!("sodabox-gw-{}-{test}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("minnixsoda-gw-{}-{test}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let ledger = Ledger::at(dir.join("quota.jsonl"));
     let policy: VmPolicy = toml::from_str(policy).unwrap();
@@ -419,11 +419,11 @@ async fn used_up_quota_is_refused_and_unlimited_is_unmetered() {
     h.gateway
         .update_policy(&toml::from_str(&policy(models)).unwrap());
     h.ledger
-        .append(&sodabox_common::quota::Entry {
+        .append(&minnixsoda_common::quota::Entry {
             ts: 0,
             alias: "foo".into(),
             delta: 50,
-            reason: sodabox_common::quota::Reason::Grant,
+            reason: minnixsoda_common::quota::Reason::Grant,
             tokens: None,
             estimated: false,
         })
@@ -606,7 +606,7 @@ async fn probe_lists_models_with_the_credential() {
     ))
     .await;
     let (_, p) = provider("m", "mistral", &up.url("/v1"), true);
-    let probe = sodabox_gateway::probe::probe(&p).await.unwrap();
+    let probe = minnixsoda_gateway::probe::probe(&p).await.unwrap();
     assert!(probe.credential);
     assert_eq!(probe.status, 200);
     assert_eq!(
@@ -627,7 +627,7 @@ async fn probe_reads_ollama_tags_without_auth() {
     ))
     .await;
     let (_, p) = provider("local", "ollama", &up.url(""), false);
-    let probe = sodabox_gateway::probe::probe(&p).await.unwrap();
+    let probe = minnixsoda_gateway::probe::probe(&p).await.unwrap();
     assert!(!probe.credential);
     assert_eq!(probe.models, vec!["qwen3:0.6b"]);
     assert_eq!(up.requests()[0].path, "/api/tags");
@@ -635,7 +635,7 @@ async fn probe_reads_ollama_tags_without_auth() {
 
 #[tokio::test]
 async fn probe_failures_say_where_it_broke() {
-    use sodabox_gateway::probe::{probe, ProbeError};
+    use minnixsoda_gateway::probe::{probe, ProbeError};
 
     // The provider rejects the key; the error body is redacted.
     let up = Upstream::start(Reply::Body(

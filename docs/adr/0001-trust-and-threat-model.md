@@ -7,7 +7,7 @@
 
 ## Context
 
-`sodabox` runs **arbitrary, untrusted** Linux applications. The security goal is
+`minnixsoda` runs **arbitrary, untrusted** Linux applications. The security goal is
 to give such an application a working environment while constraining what it can
 reach on the network — deny-by-default egress with an explicit allowlist — and
 to do so **rootless** and **without modifying the host** (no host firewall
@@ -23,7 +23,7 @@ The **untrusted boundary is the guest VM**. Everything the sandboxed app can
 influence — including a full root shell inside the guest and the guest kernel —
 is treated as hostile. All security-relevant enforcement (egress allowlist, DNS
 filtering) runs **outside the guest**, in host-side components that the guest
-cannot reach or reconfigure. All `sodabox` components run as the **invoking
+cannot reach or reconfigure. All `minnixsoda` components run as the **invoking
 unprivileged user**; privilege is obtained only via **unprivileged user +
 network namespaces**, and only *inside* namespaces we own.
 
@@ -31,7 +31,7 @@ network namespaces**, and only *inside* namespaces we own.
 
 Trust tiers (highest to lowest):
 
-1. **Host kernel + `sodabox` host components** (trusted) — the CLI, the per-VM
+1. **Host kernel + `minnixsoda` host components** (trusted) — the CLI, the per-VM
    supervisor, the filter proxy, and the DNS filter. Run as the unprivileged
    user. May hold `CAP_NET_ADMIN`/`CAP_NET_RAW` **only within a user namespace
    they created**, never on the host.
@@ -65,7 +65,7 @@ Consequences of the boundary:
   surface + seccomp, ADR-0002; not eliminated).
 - **Covert/side channels** and timing exfiltration through *allowed*
   destinations.
-- **Host compromise** by a user who already runs `sodabox` as themselves.
+- **Host compromise** by a user who already runs `minnixsoda` as themselves.
 - Ingress/inbound exposure (the model is egress-focused; no listening ports are
   published to the host by default).
 

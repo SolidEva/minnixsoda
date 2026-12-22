@@ -37,7 +37,7 @@ use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::net::UnixStream;
 use std::thread;
 
-use sodabox_common::vm::VmMeta;
+use minnixsoda_common::vm::VmMeta;
 
 /// The in-netns loopback port passt listens on for the SSH forward
 /// (`-t 127.0.0.1/<PASST_SSH_PORT>:22`). The netns is fresh per VM, so this fixed
@@ -49,7 +49,7 @@ pub const PASST_SSH_PORT: u16 = 2222;
 /// restart always lands on the same port and `ssh.endpoint` never names another
 /// VM's forward.
 ///
-/// The one way that port can be unavailable is a process outside sodabox holding
+/// The one way that port can be unavailable is a process outside minnixsoda holding
 /// it. Then the VM is reassigned the lowest port no other VM owns and **that is
 /// persisted** (printed, since the port is user-visible): the alternative — a
 /// per-boot slide that is not written down — is what let a stale `ssh.endpoint`
@@ -163,7 +163,7 @@ mod tests {
         let port = free.local_addr().unwrap().port();
         drop(free);
 
-        let vm = format!("sodabox-test-{}", std::process::id());
+        let vm = format!("minnixsoda-test-{}", std::process::id());
         let (listener, got) = bind_vm_forward(&vm, port).expect("bind the assigned port");
         assert_eq!(got, port, "must use the assignment, not pick its own port");
         assert_eq!(listener.local_addr().unwrap().port(), port);
@@ -177,7 +177,7 @@ mod tests {
         let held = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let port = held.local_addr().unwrap().port();
 
-        let vm = format!("sodabox-missing-{}", std::process::id());
+        let vm = format!("minnixsoda-missing-{}", std::process::id());
         let err = bind_vm_forward(&vm, port).expect_err("no state to record a move in");
         assert_eq!(err.kind(), io::ErrorKind::NotFound, "{err}");
         drop(held);

@@ -10,7 +10,7 @@
 
 use std::sync::Arc;
 
-use sodabox_common::event::Event;
+use minnixsoda_common::event::Event;
 
 /// Where the resolver sends its DNS-decision events.
 pub trait DnsEvents: Send + Sync + 'static {

@@ -2,14 +2,14 @@
 
 - **Status:** Proposed
 - **Implemented (2026-12-18):** first cut — definitions, no policy
-  overlay: the host module (`sodabox.vms.<name>`, resources + guest inputs
-  only), the read-only definitions root under `/etc/sodabox`, and the
+  overlay: the host module (`minnixsoda.vms.<name>`, resources + guest inputs
+  only), the read-only definitions root under `/etc/minnixsoda`, and the
   unchanged rootless CLI seeing and booting declared VMs (`ls` labels,
   `create` refusal, first-`start` materialization, `rm` data-dir-only),
   with the render and nested-KVM e2e checks. The gateway/model-alias
   policy options, `autoStart` and the rest of this ADR are later commits.
 - **Implemented (2026-12-19):** the base egress policy —
-  `sodabox.vms.<name>.policy` renders `policy.toml` (rules + blocklist,
+  `minnixsoda.vms.<name>.policy` renders `policy.toml` (rules + blocklist,
   validated at rebuild with the allowlist's own parsers; an unset policy
   is a declared deny-by-default, rendered for every declared VM). A
   declared VM's policy is the definition's alone for now — no overlay:
@@ -20,12 +20,12 @@
   proves enforcement end to end: allowed and blocklisted probes, the
   ignored data-dir poison, and the push-after-switch flow.
 - **Implemented (2026-12-18):** host-declared providers —
-  `sodabox.providers.<name>` renders `/etc/sodabox/providers/<name>.toml`;
+  `minnixsoda.providers.<name>` renders `/etc/minnixsoda/providers/<name>.toml`;
   a declared VM resolves its providers from there and, for now, from
   nowhere else; user VMs keep their own dir; `soda provider ls` marks
   provenance `host`/`user`.
 - **Implemented (2026-12-19):** the declared gateway —
-  `sodabox.vms.<name>.gateway` (`enable`, `quota`) renders `[gateway]`
+  `minnixsoda.vms.<name>.gateway` (`enable`, `quota`) renders `[gateway]`
   into the base policy: the guest reaches an enabled gateway through its
   `service` rule for `inference`, and the runtime gateway/model verbs
   stay refused (base-only, see below). The rebuild fails on the one
@@ -39,15 +39,15 @@
   winning and no duplicate rendered, so an enabled gateway is never
   configured but unreachable.
   `gateway.models` — the alias table, cross-checked against
-  `sodabox.providers` — and `autoStart` are still later commits.
+  `minnixsoda.providers` — and `autoStart` are still later commits.
 - **Implemented (2026-12-19):** the declared alias table —
-  `sodabox.vms.<name>.gateway.models` renders `[[models]]` into the base
+  `minnixsoda.vms.<name>.gateway.models` renders `[[models]]` into the base
   policy: what the guest sends as `model`, which declared provider and
   upstream model it stands for, and the quota knobs `soda model add`
   writes (`initialQuota`, per-alias `quota = "unlimited"`). The rebuild
   fails on what the gateway would refuse at load (a bad alias, an alias
   twice) and on what only the module can see: a model whose `provider`
-  is not declared in `sodabox.providers` — a declared VM has no
+  is not declared in `minnixsoda.providers` — a declared VM has no
   user-dir fallback, so the alias could never resolve — and models for
   a gateway that is off. A per-alias `quota = "limited"` is refused as
   the no-op it is (the VM-wide mode can only be turned off per alias).
@@ -67,7 +67,7 @@
 
 ## Context
 
-NixOS is sodabox's natural host — the guests are NixOS (ADR-0002), the flake
+NixOS is minnixsoda's natural host — the guests are NixOS (ADR-0002), the flake
 installs the CLI on NixOS (ADR-0010), and [microvm.nix](https://github.com/astro/microvm.nix)
 is a named influence — but every VM is created **imperatively** today.
 `soda create` flags set cpus/mem/disk/persist; everything else is hand-edited
@@ -98,10 +98,10 @@ Forces in tension:
 
 ## Decision
 
-Ship an optional **NixOS module** (`nixosModules.sodabox`, also `.default`;
+Ship an optional **NixOS module** (`nixosModules.minnixsoda`, also `.default`;
 importable from the tarball at `nix/nixos-module.nix` for non-flake users) that
-renders each declared `sodabox.vms.<name>` into a **read-only definition** in
-the host store, exposed under `/etc/sodabox/`, and let the **unchanged rootless
+renders each declared `minnixsoda.vms.<name>` into a **read-only definition** in
+the host store, exposed under `/etc/minnixsoda/`, and let the **unchanged rootless
 machinery** consume it. The definition holds the immutable inputs — resources,
 base policy, guest configuration with its pinned nixpkgs; all mutable state
 stays in the running user's XDG dirs. Runtime policy edits on a declared VM
@@ -117,13 +117,13 @@ enforcement path.
 
 ```nix
 # host flake
-inputs.sodabox.url = "github:mguentner/sodabox";
+inputs.minnixsoda.url = "github:mguentner/minnixsoda";
 
 # host configuration
 {
-  imports = [ sodabox.nixosModules.sodabox ];
+  imports = [ minnixsoda.nixosModules.minnixsoda ];
 
-  sodabox = {
+  minnixsoda = {
     # host-wide inference providers (ADR-0020). `auth` is a command/env
     # reference — there is deliberately no option for a literal key.
     providers.mistral = {
@@ -169,13 +169,13 @@ inputs.sodabox.url = "github:mguentner/sodabox";
 }
 ```
 
-- The namespace is `sodabox`, not `services.sodabox` — there is no service
+- The namespace is `minnixsoda`, not `services.minnixsoda` — there is no service
   (ADR-0007).
 - VM names and sizes are validated with the same rules as `soda create`, so a
   definition renders byte-for-byte what the imperative path would write.
 - `packages`/`extraConfig` generate the guest's `configuration.nix`. The
-  module exposes no options for sodabox's base module — the non-negotiable
-  *how* (kernel, store share, SSH bring-up) stays sodabox-owned (ADR-0012).
+  module exposes no options for minnixsoda's base module — the non-negotiable
+  *how* (kernel, store share, SSH bring-up) stays minnixsoda-owned (ADR-0012).
 - `nixpkgs` takes a source (flake input, path). The default is the host's
   `pkgs.path`, so one pin moves host and guests together; pin it per VM to
   run a guest on stable while the host tracks unstable.
@@ -183,7 +183,7 @@ inputs.sodabox.url = "github:mguentner/sodabox";
 ### Rendering: definitions in the store, state in XDG
 
 ```
-/etc/sodabox/                          (environment.etc symlinks → store; atomic on switch)
+/etc/minnixsoda/                          (environment.etc symlinks → store; atomic on switch)
   vms/<name>/
     definition.toml                    # name, cpus, mem, disk, homeDisk, persist
     policy.toml                        # base policy: [[rules]], [[blocklist]], [gateway], [[models]]
@@ -192,7 +192,7 @@ inputs.sodabox.url = "github:mguentner/sodabox";
       nixpkgs                          # the pinned source (store path, GC-rooted by the host config)
   providers/<name>.toml                # host-wide provider definitions (ADR-0020)
 
-$XDG_DATA_HOME/sodabox/<vm>/           (unchanged: user-owned, mutable)
+$XDG_DATA_HOME/minnixsoda/<vm>/           (unchanged: user-owned, mutable)
   data.img / home.img                  # disks (ADR-0008/0014)
   meta.toml                            # runtime record: ssh_port, created, definition pointer
   policy.toml                          # the runtime overlay (seeded at first start)
@@ -205,8 +205,8 @@ $XDG_DATA_HOME/sodabox/<vm>/           (unchanged: user-owned, mutable)
   a case; the user's `shared/` and `guests/<vm>/` are not consulted), so the
   host config is authoritative for what runs inside. Want to hand-edit a
   guest? Don't declare that VM.
-- The definitions root is `/etc/sodabox` by default, overridable with
-  `SODABOX_SYSTEM_DIR` like the other `SODABOX_*` knobs, which is also how
+- The definitions root is `/etc/minnixsoda` by default, overridable with
+  `MINNIXSODA_SYSTEM_DIR` like the other `MINNIXSODA_*` knobs, which is also how
   the NixOS test points the CLI at a fixture.
 - `soda ls` merges the definitions root with the data root and labels VMs
   `declared`/`user`. A declared VM lists for every user — it is host
@@ -248,7 +248,7 @@ merge below is the deferred target. Concretely, until it lands:
 - **The runtime editing verbs are refused** — `allow`, `revoke`, `block`,
   `profile add`, `policy edit`, the TUI's approvals (ADR-0021), `gateway
   enable/disable`, `model add/rm`, `quota unlimited/limited` — with a
-  pointer at `sodabox.vms.<name>.policy`: their writes would be dead.
+  pointer at `minnixsoda.vms.<name>.policy`: their writes would be dead.
   `quota grant` still works (the ledger is state, not policy, ADR-0020),
   and so do the read-only verbs.
 - `soda policy show` prints the base with its provenance — and says when a
@@ -279,8 +279,8 @@ module never touches them.
 
 ### Providers
 
-- `sodabox.providers.<name>` renders exactly the provider file ADR-0020
-  defines, under `/etc/sodabox/providers/`. `auth` is `command` or `env` —
+- `minnixsoda.providers.<name>` renders exactly the provider file ADR-0020
+  defines, under `/etc/minnixsoda/providers/`. `auth` is `command` or `env` —
   **no option for a literal key exists**, so nothing tempts a credential into
   the store or the host config. `soda provider ls` marks provenance
   `host`/`user`.
@@ -294,7 +294,7 @@ module never touches them.
 
 ### `autoStart`: a unit that drops to the user
 
-- `autoStart` (default `false`) generates `systemd.services.sodabox-<vm>`:
+- `autoStart` (default `false`) generates `systemd.services.minnixsoda-<vm>`:
   `User=`/`Group=` set by the unit's own `autoStart.user` option — the
   VM-level `user` this section originally read is gone. `ExecStart = soda
   start <vm> --foreground --net`, `Restart = on-failure`, and the usual
@@ -316,7 +316,7 @@ module never touches them.
 
 - No root at runtime, no setuid, no capabilities, no host firewall rules
   (ADR-0004 keeps all packet rules in the per-VM netns).
-- No daemon and no always-running sodabox component (ADR-0007).
+- No daemon and no always-running minnixsoda component (ADR-0007).
 - No secrets in the store or `/etc`: provider files hold commands, policies
   hold hostnames.
 
@@ -349,14 +349,14 @@ restart, and `autoStart` boots the unit as the unprivileged user.
   - `nixos-rebuild switch` does not apply to running VMs — surprising next
     to NixOS services; needs clear docs plus `soda policy push` for the live
     part.
-  - `/etc/sodabox` is a second definitions root the CLI must scan and keep
+  - `/etc/minnixsoda` is a second definitions root the CLI must scan and keep
     consistent with the data root.
 - **Risks & open questions:**
   - Should `sshPort` be pinnable in the definition (declared ports vs the
     dynamic allocator)? Open.
   - Dotfile collections (ADR-0019) and guest `overlays` (mkGuest accepts
     them) are not yet renderable; deferred.
-  - `/etc/sodabox` is world-readable like the rest of `/etc`. Definitions
+  - `/etc/minnixsoda` is world-readable like the rest of `/etc`. Definitions
     hold no secrets, but they do name where secrets live (`auth.command`).
     On multi-user hosts an admin may want 0750 — open.
   - A switch that garbage-collects the previous generation while a VM runs
@@ -381,7 +381,7 @@ restart, and `autoStart` boots the unit as the unprivileged user.
   host-built images, host networking) — rejected: it abandons the rootless
   posture (ADR-0001/0010) and the per-user netns/passt enforcement
   (ADR-0003/0004), and forks the runtime into a privileged variant.
-- **A sodabox daemon the module manages** — rejected (ADR-0007): an always-on
+- **A minnixsoda daemon the module manages** — rejected (ADR-0007): an always-on
   component with a bigger blast radius. Per-VM supervisors already exist, and
   the unit model starts exactly those.
 - **Snapshot semantics** — materialize the definition once at first start,

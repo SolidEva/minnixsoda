@@ -2,7 +2,7 @@ use clap::{Args, CommandFactory, Parser, Subcommand};
 use clap_complete::engine::{ArgValueCandidates, ArgValueCompleter};
 use clap_complete::env::{Elvish, Fish, Powershell, Shells};
 use clap_complete::CompleteEnv;
-use sodabox_common::vm::Persist;
+use minnixsoda_common::vm::Persist;
 
 mod complete;
 mod cp;
@@ -132,7 +132,7 @@ enum Cmd {
         name: String,
         #[arg(long, short = 'l', default_value = "root")]
         user: String,
-        /// repoint an existing remote of the same name at sodabox's URL
+        /// repoint an existing remote of the same name at minnixsoda's URL
         #[arg(long)]
         force: bool,
         /// remove the configured remote instead of adding/updating it
@@ -261,7 +261,7 @@ enum AllowWhat {
         #[arg(long, add = ArgValueCandidates::new(complete::vms))]
         vm: Option<String>,
     },
-    /// allow the guest to use a service sodabox offers (`inference`)
+    /// allow the guest to use a service minnixsoda offers (`inference`)
     Service {
         #[arg(add = ArgValueCandidates::new(complete::services))]
         name: String,
@@ -474,10 +474,10 @@ fn create(
     profiles: &[String],
     dotfiles: &[String],
 ) -> anyhow::Result<()> {
-    use sodabox_common::definition::VmDefinition;
-    use sodabox_common::paths;
-    use sodabox_common::policy::PolicyFile;
-    use sodabox_common::vm::VmMeta;
+    use minnixsoda_common::definition::VmDefinition;
+    use minnixsoda_common::paths;
+    use minnixsoda_common::policy::PolicyFile;
+    use minnixsoda_common::vm::VmMeta;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     match VmDefinition::declared(name) {
@@ -504,10 +504,10 @@ fn create(
     // Validate sizes up front, before any side effects. `parse_mem_mib` reads a
     // bare `--mem 8192` as MiB (not bytes), so it can't silently store a value
     // that later boots as `size=0M`.
-    sodabox_common::storage::parse_size(disk).map_err(|e| anyhow::anyhow!("--disk: {e}"))?;
-    sodabox_common::storage::parse_mem_mib(mem).map_err(|e| anyhow::anyhow!("--mem: {e}"))?;
+    minnixsoda_common::storage::parse_size(disk).map_err(|e| anyhow::anyhow!("--disk: {e}"))?;
+    minnixsoda_common::storage::parse_mem_mib(mem).map_err(|e| anyhow::anyhow!("--mem: {e}"))?;
     if let Some(h) = home_disk {
-        sodabox_common::storage::parse_size(h).map_err(|e| anyhow::anyhow!("--home-disk: {e}"))?;
+        minnixsoda_common::storage::parse_size(h).map_err(|e| anyhow::anyhow!("--home-disk: {e}"))?;
     }
 
     // Resolve and merge the profiles before any side effects too, so an unknown
@@ -529,7 +529,7 @@ fn create(
             gateway::warn_conflicts(p.name(), &report);
         }
         let policy = file.policy().map_err(|e| anyhow::anyhow!(e))?;
-        sodabox_common::allowlist::Allowlist::from_policy(&policy)
+        minnixsoda_common::allowlist::Allowlist::from_policy(&policy)
             .map_err(|e| anyhow::anyhow!("merged policy is invalid: {e}"))?;
         policy
             .validate_models()
@@ -567,10 +567,10 @@ fn create(
         let mut loaded = Vec::new();
         for c in dotfiles {
             loaded.push(
-                sodabox_common::dotfiles::load(c, &guest_dir).map_err(|e| anyhow::anyhow!(e))?,
+                minnixsoda_common::dotfiles::load(c, &guest_dir).map_err(|e| anyhow::anyhow!(e))?,
             );
         }
-        let merged = sodabox_common::dotfiles::merge(loaded);
+        let merged = minnixsoda_common::dotfiles::merge(loaded);
         for w in &merged.warnings {
             eprintln!("warning: {w}");
         }
@@ -642,7 +642,7 @@ fn create(
 
     if let Some(tree) = dotfiles_tree {
         let dir = paths::vm_dotfiles_dir(name);
-        sodabox_common::dotfiles::write_tree(&tree, &dir)?;
+        minnixsoda_common::dotfiles::write_tree(&tree, &dir)?;
         println!(
             "wrote {} ({} file(s) from {})",
             dir.display(),
@@ -655,7 +655,7 @@ fn create(
     //    create on an existing VM never provisions a disk it doesn't use.
     //    Sparse raw, user-owned, resizable, attached RW.
     if !meta.persist.scratch_data() {
-        let (img_created, img) = sodabox_common::storage::ensure_data_img(name, &meta.disk)?;
+        let (img_created, img) = minnixsoda_common::storage::ensure_data_img(name, &meta.disk)?;
         if img_created {
             println!("provisioned {} ({}, sparse)", img.display(), meta.disk);
         } else {
@@ -664,7 +664,7 @@ fn create(
     }
     if !meta.persist.scratch_home() {
         let size = meta.home_disk();
-        let (img_created, img) = sodabox_common::storage::ensure_home_img(name, size)?;
+        let (img_created, img) = minnixsoda_common::storage::ensure_home_img(name, size)?;
         if img_created {
             println!("provisioned {} ({size}, sparse)", img.display());
         } else {
@@ -701,14 +701,14 @@ fn create(
 /// networking; the netns owner + passt and backgrounding come
 /// next.
 fn start(name: &str, foreground: bool, net: bool) -> anyhow::Result<()> {
-    use sodabox_common::{paths, storage, vm::VmMeta};
+    use minnixsoda_common::{paths, storage, vm::VmMeta};
 
     // Networked start: the full supervisor orchestration (netns + passt + filter
     // proxy + DNS resolver + control socket), fail-closed. It forks and unshares,
     // so it must run before any tokio runtime — hand off directly (no runtime here).
     if net {
         if foreground {
-            return sodabox_supervisor::supervise::run(name);
+            return minnixsoda_supervisor::supervise::run(name);
         }
         return start_background(name);
     }
@@ -752,13 +752,13 @@ fn start(name: &str, foreground: bool, net: bool) -> anyhow::Result<()> {
 /// The no-network foreground boot of [`start`], with the data-disk lock held.
 fn start_foreground_locked(
     name: &str,
-    meta: &sodabox_common::vm::VmMeta,
+    meta: &minnixsoda_common::vm::VmMeta,
     guest_dir: &std::path::Path,
     mem_mib: u64,
 ) -> anyhow::Result<()> {
-    use sodabox_common::paths;
-    use sodabox_supervisor::chv::{Chv, Serial};
-    use sodabox_supervisor::guest::build_guest;
+    use minnixsoda_common::paths;
+    use minnixsoda_supervisor::chv::{Chv, Serial};
+    use minnixsoda_supervisor::guest::build_guest;
     use std::time::Duration;
 
     // Clear stale runtime state from an unclean shutdown: holding the data-disk
@@ -771,7 +771,7 @@ fn start_foreground_locked(
 
     // SSH access (ADR-0011): authorized_keys holds only the tool key, on the
     // read-only config disk attached as the guest's second disk (/dev/vdb).
-    let config_img = sodabox_supervisor::supervise::build_config_disk_for(name, meta)?;
+    let config_img = minnixsoda_supervisor::supervise::build_config_disk_for(name, meta)?;
 
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -828,7 +828,7 @@ fn start_foreground_locked(
 /// returning. The supervisor's own output goes to `supervisor.log`; this launcher
 /// prints only the user-facing status.
 fn start_background(name: &str) -> anyhow::Result<()> {
-    use sodabox_common::paths;
+    use minnixsoda_common::paths;
 
     // Fail fast, on the terminal, if it's already up — before we fork/daemonize.
     if rt()?.block_on(is_running(name)) {
@@ -846,7 +846,7 @@ fn start_background(name: &str) -> anyhow::Result<()> {
         daemonize::Daemon::Child => {
             // Detached supervisor: run the full stack with output to the log. This
             // never returns to the shell — exit with the run's status.
-            let code = match sodabox_supervisor::supervise::run_with_log(name, Some(log)) {
+            let code = match minnixsoda_supervisor::supervise::run_with_log(name, Some(log)) {
                 Ok(()) => 0,
                 Err(e) => {
                     eprintln!("soda supervisor: {e}");
@@ -911,7 +911,7 @@ fn wait_for_ready(
 ///
 /// A bare `TcpStream::connect` cannot answer this: the supervisor binds the
 /// host-loopback listener *before the guest boots* (see the SSH-forward step in
-/// `sodabox_supervisor::supervise`) and hands each accepted connection straight
+/// `minnixsoda_supervisor::supervise`) and hands each accepted connection straight
 /// to the netns relay, so the TCP connect succeeds the instant the supervisor is
 /// up, long before the guest's sshd is listening. Driving the actual `ssh`
 /// binary (same hardened, pinned-identity argv `soda ssh` uses) against a no-op
@@ -923,12 +923,12 @@ fn wait_for_ready(
 /// loop; any non-zero exit (guest not up yet, key exchange in progress, …) is
 /// simply "not ready" and the loop retries.
 fn is_ssh_ready(name: &str) -> bool {
-    let ep = match sodabox_common::ssh::SshEndpoint::load(name) {
+    let ep = match minnixsoda_common::ssh::SshEndpoint::load(name) {
         Ok(ep) => ep,
         Err(_) => return false,
     };
-    let mut argv: Vec<std::ffi::OsString> = vec![sodabox_common::ssh::ssh_bin()];
-    argv.extend(sodabox_common::ssh::hardened_ssh_opts(name));
+    let mut argv: Vec<std::ffi::OsString> = vec![minnixsoda_common::ssh::ssh_bin()];
+    argv.extend(minnixsoda_common::ssh::hardened_ssh_opts(name));
     argv.push("-o".into());
     argv.push("ConnectTimeout=5".into());
     argv.push("-p".into());
@@ -968,7 +968,7 @@ fn rt() -> anyhow::Result<tokio::runtime::Runtime> {
 /// single VM exists — that one. Ambiguity (0 or >1) is an error asking for `--vm`,
 /// so a policy edit never silently lands on the wrong VM.
 fn resolve_vm(vm: Option<String>) -> anyhow::Result<String> {
-    use sodabox_common::vm::VmMeta;
+    use minnixsoda_common::vm::VmMeta;
     if let Some(v) = vm {
         return Ok(v);
     }
@@ -993,19 +993,19 @@ fn resolve_vm(vm: Option<String>) -> anyhow::Result<String> {
 /// (compiling the allowlist) happens before any write, so a bad edit changes nothing.
 /// The edit goes through [`PolicyFile`], so comments in `policy.toml` survive it.
 ///
-/// [`PolicyFile`]: sodabox_common::policy::PolicyFile
+/// [`PolicyFile`]: minnixsoda_common::policy::PolicyFile
 fn apply_edit(
     vm: &str,
-    mutate: impl FnOnce(&mut sodabox_common::policy::PolicyFile) -> anyhow::Result<Option<String>>,
+    mutate: impl FnOnce(&mut minnixsoda_common::policy::PolicyFile) -> anyhow::Result<Option<String>>,
 ) -> anyhow::Result<()> {
-    use sodabox_common::policy::PolicyFile;
+    use minnixsoda_common::policy::PolicyFile;
 
     // A declared VM's policy is the host config's (ADR-0022): the runtime
     // verbs would write a data-dir file the supervisor does not read for
     // it, so they are refused up front — before the lock, before any write.
     refuse_declared_policy_edit(vm)?;
     // A VM must exist to have a policy (catches typos before we write a file).
-    if !sodabox_common::vm::VmMeta::path(vm).is_file() {
+    if !minnixsoda_common::vm::VmMeta::path(vm).is_file() {
         anyhow::bail!("no such VM '{vm}' — run `soda create {vm}` first");
     }
 
@@ -1030,9 +1030,9 @@ fn apply_edit(
 /// write it. The caller holds the policy lock.
 fn validate_and_save(
     vm: &str,
-    file: &mut sodabox_common::policy::PolicyFile,
-) -> anyhow::Result<sodabox_common::policy::VmPolicy> {
-    use sodabox_common::allowlist::Allowlist;
+    file: &mut minnixsoda_common::policy::PolicyFile,
+) -> anyhow::Result<minnixsoda_common::policy::VmPolicy> {
+    use minnixsoda_common::allowlist::Allowlist;
 
     let policy = file
         .policy()
@@ -1049,18 +1049,18 @@ fn validate_and_save(
 }
 
 /// The refusal every runtime policy verb shares (ADR-0022): a VM declared
-/// in the host config takes its policy from `sodabox.vms.<name>.policy`,
+/// in the host config takes its policy from `minnixsoda.vms.<name>.policy`,
 /// rendered read-only under the definitions root — for now there is no
 /// runtime-editable policy for it at all, so `allow`/`revoke`/`block`/
 /// `profile add`/`policy edit`, the TUI's approvals and the gateway/quota
 /// settings all stop here instead of writing a file nothing reads. The
 /// base ∪ overlay merge the ADR describes is a later commit.
 pub(crate) fn refuse_declared_policy_edit(vm: &str) -> anyhow::Result<()> {
-    use sodabox_common::definition::VmDefinition;
+    use minnixsoda_common::definition::VmDefinition;
     match VmDefinition::declared(vm) {
         Ok(Some(_)) => anyhow::bail!(
             "VM '{vm}' is declared in the host config — its policy comes from \
-             sodabox.vms.{vm}.policy; runtime policy edits are not available \
+             minnixsoda.vms.{vm}.policy; runtime policy edits are not available \
              for declared VMs yet"
         ),
         Ok(None) => Ok(()),
@@ -1075,9 +1075,9 @@ pub(crate) fn refuse_declared_policy_edit(vm: &str) -> anyhow::Result<()> {
 
 /// Push `policy` to the running supervisor via `PolicySet`. If the VM is not
 /// running, that is fine — say so and leave the persisted file for next start.
-fn push_live(vm: &str, policy: &sodabox_common::policy::VmPolicy) -> anyhow::Result<()> {
-    use sodabox_common::protocol::{Request, Response};
-    use sodabox_supervisor::control::ControlClient;
+fn push_live(vm: &str, policy: &minnixsoda_common::policy::VmPolicy) -> anyhow::Result<()> {
+    use minnixsoda_common::protocol::{Request, Response};
+    use minnixsoda_supervisor::control::ControlClient;
 
     rt()?.block_on(async {
         let mut client = match ControlClient::connect(vm).await {
@@ -1106,7 +1106,7 @@ fn push_live(vm: &str, policy: &sodabox_common::policy::VmPolicy) -> anyhow::Res
 
 /// `soda allow ip|domain …` — add a rule (persist + push live).
 fn allow(what: AllowWhat) -> anyhow::Result<()> {
-    use sodabox_common::policy::{DomainScope, Rule};
+    use minnixsoda_common::policy::{DomainScope, Rule};
     match what {
         AllowWhat::Ip { cidr, ports, vm } => {
             let vm = resolve_vm(vm)?;
@@ -1196,9 +1196,9 @@ fn allow(what: AllowWhat) -> anyhow::Result<()> {
 /// An allow rule wins over a blocklist entry, so `rule` may have left entries that
 /// decide nothing but would come back into force if it were revoked. Whether they
 /// go is the user's call. Runs with the policy lock released: it waits on a person.
-fn offer_unblock(vm: &str, rule: &sodabox_common::policy::Rule) -> anyhow::Result<()> {
-    use sodabox_common::blocklist::overridden_by;
-    use sodabox_common::policy::PolicyFile;
+fn offer_unblock(vm: &str, rule: &minnixsoda_common::policy::Rule) -> anyhow::Result<()> {
+    use minnixsoda_common::blocklist::overridden_by;
+    use minnixsoda_common::policy::PolicyFile;
     use std::io::IsTerminal;
 
     let policy = PolicyFile::load(vm)
@@ -1236,8 +1236,8 @@ fn offer_unblock(vm: &str, rule: &sodabox_common::policy::Rule) -> anyhow::Resul
 }
 
 /// A blocklist entry on one line, for the terminal.
-fn entry_line(entry: &sodabox_common::policy::BlocklistEntry) -> String {
-    use sodabox_common::policy::BlocklistEntry;
+fn entry_line(entry: &minnixsoda_common::policy::BlocklistEntry) -> String {
+    use minnixsoda_common::policy::BlocklistEntry;
     let (kind, target, ports, proto) = match entry {
         BlocklistEntry::Ip { cidr, ports, proto } => ("ip", cidr, ports, proto),
         BlocklistEntry::Domain {
@@ -1268,8 +1268,8 @@ fn revoke(rule: &str, vm: Option<String>) -> anyhow::Result<()> {
 
 /// `soda block ip|domain …` — add a blocklist entry (persist + push live).
 fn block(what: BlockWhat) -> anyhow::Result<()> {
-    use sodabox_common::blocklist::overridden_by;
-    use sodabox_common::policy::{BlocklistEntry, DomainScope};
+    use minnixsoda_common::blocklist::overridden_by;
+    use minnixsoda_common::policy::{BlocklistEntry, DomainScope};
 
     let (entry, vm) = match what {
         BlockWhat::Ip {
@@ -1374,10 +1374,10 @@ fn policy(action: PolicyAction) -> anyhow::Result<()> {
 /// no save — and pushes it live. That is also how a host-config change
 /// reaches a running declared VM without a restart (ADR-0022).
 fn policy_push(vm: String) -> anyhow::Result<()> {
-    use sodabox_common::policy::PolicyFile;
+    use minnixsoda_common::policy::PolicyFile;
 
     if is_declared(&vm)? {
-        let policy = sodabox_common::policy::VmPolicy::load(&vm)
+        let policy = minnixsoda_common::policy::VmPolicy::load(&vm)
             .map_err(|e| anyhow::anyhow!("reading policy: {e}"))?;
         validate_policy(&policy)?;
         println!(
@@ -1387,7 +1387,7 @@ fn policy_push(vm: String) -> anyhow::Result<()> {
         return push_live(&vm, &policy);
     }
 
-    if !sodabox_common::vm::VmMeta::path(&vm).is_file() {
+    if !minnixsoda_common::vm::VmMeta::path(&vm).is_file() {
         anyhow::bail!("no such VM '{vm}' — run `soda create {vm}` first");
     }
     let _lock = PolicyFile::lock(&vm)?;
@@ -1399,7 +1399,7 @@ fn policy_push(vm: String) -> anyhow::Result<()> {
 
 /// Whether `vm` is declared in the host config (ADR-0022).
 pub(crate) fn is_declared(vm: &str) -> anyhow::Result<bool> {
-    use sodabox_common::definition::VmDefinition;
+    use minnixsoda_common::definition::VmDefinition;
     Ok(VmDefinition::declared(vm)
         .map_err(|e| anyhow::anyhow!(e))?
         .is_some())
@@ -1408,9 +1408,9 @@ pub(crate) fn is_declared(vm: &str) -> anyhow::Result<bool> {
 /// Compile a policy the way a load does, without writing anything: the
 /// check `validate_and_save` makes before persisting, for the read-only
 /// base of a declared VM.
-fn validate_policy(policy: &sodabox_common::policy::VmPolicy) -> anyhow::Result<()> {
-    use sodabox_common::allowlist::Allowlist;
-    use sodabox_common::blocklist::Blocklist;
+fn validate_policy(policy: &minnixsoda_common::policy::VmPolicy) -> anyhow::Result<()> {
+    use minnixsoda_common::allowlist::Allowlist;
+    use minnixsoda_common::blocklist::Blocklist;
 
     Allowlist::from_policy(policy).map_err(|e| anyhow::anyhow!("invalid policy: {e}"))?;
     Blocklist::from_policy(policy).map_err(|e| anyhow::anyhow!("invalid policy: {e}"))?;
@@ -1427,17 +1427,17 @@ fn validate_policy(policy: &sodabox_common::policy::VmPolicy) -> anyhow::Result<
 /// its provenance instead, plus a note when a data-dir `policy.toml` sits
 /// there unread (an adopted user VM's old file — ADR-0022, for now).
 fn policy_show(vm: String) -> anyhow::Result<()> {
-    use sodabox_common::policy::PolicyFile;
-    use sodabox_common::protocol::{Request, Response};
-    use sodabox_supervisor::control::ControlClient;
+    use minnixsoda_common::policy::PolicyFile;
+    use minnixsoda_common::protocol::{Request, Response};
+    use minnixsoda_supervisor::control::ControlClient;
 
     // (the policy, its file text, the header line, what the drift report
     // calls the on-disk side)
     let (policy, text, header, source) = if is_declared(&vm)? {
-        let path = sodabox_common::definition::VmDefinition::policy_path(&vm);
+        let path = minnixsoda_common::definition::VmDefinition::policy_path(&vm);
         let text = std::fs::read_to_string(&path)
             .map_err(|e| anyhow::anyhow!("reading {}: {e}", path.display()))?;
-        let policy: sodabox_common::policy::VmPolicy =
+        let policy: minnixsoda_common::policy::VmPolicy =
             toml::from_str(&text).map_err(|e| anyhow::anyhow!("{}: {e}", path.display()))?;
         (
             policy,
@@ -1495,11 +1495,11 @@ fn policy_show(vm: String) -> anyhow::Result<()> {
 /// A declared VM has no runtime-editable policy (ADR-0022): the editor would
 /// open a file nothing reads, so it is refused with the host-config pointer.
 fn policy_edit(vm: String) -> anyhow::Result<()> {
-    use sodabox_common::allowlist::Allowlist;
-    use sodabox_common::policy::PolicyFile;
+    use minnixsoda_common::allowlist::Allowlist;
+    use minnixsoda_common::policy::PolicyFile;
 
     refuse_declared_policy_edit(&vm)?;
-    if !sodabox_common::vm::VmMeta::path(&vm).is_file() {
+    if !minnixsoda_common::vm::VmMeta::path(&vm).is_file() {
         anyhow::bail!("no such VM '{vm}' — run `soda create {vm}` first");
     }
     // Ensure the file exists so the editor opens something meaningful.
@@ -1576,15 +1576,15 @@ fn is_not_running(e: &std::io::Error) -> bool {
 
 /// Running iff the VM's control socket accepts a connection (ADR-0007).
 async fn is_running(name: &str) -> bool {
-    sodabox_supervisor::control::ControlClient::connect(name)
+    minnixsoda_supervisor::control::ControlClient::connect(name)
         .await
         .is_ok()
 }
 
 /// `soda stop` — ask the VM's supervisor to tear down via its control socket.
 fn stop(name: &str) -> anyhow::Result<()> {
-    use sodabox_common::protocol::{Request, Response};
-    use sodabox_supervisor::control::ControlClient;
+    use minnixsoda_common::protocol::{Request, Response};
+    use minnixsoda_supervisor::control::ControlClient;
 
     rt()?.block_on(async {
         let mut client = match ControlClient::connect(name).await {
@@ -1607,7 +1607,7 @@ fn stop(name: &str) -> anyhow::Result<()> {
 /// (ADR-0022: declared and user VMs merged, labeled by provenance) and probe
 /// each control socket for liveness (ADR-0007/0009).
 fn ls() -> anyhow::Result<()> {
-    use sodabox_common::vm;
+    use minnixsoda_common::vm;
 
     let vms = vm::list_all()?;
     if vms.is_empty() {
@@ -1648,7 +1648,7 @@ fn definition_note(name: &str, broken: Option<&std::io::Error>) -> String {
     let mut msg = format!(
         "the definition at {} remains — '{name}' will be re-created on the next \
          `soda start {name}`; remove it from the host configuration to remove it for good",
-        sodabox_common::definition::VmDefinition::path(name).display()
+        minnixsoda_common::definition::VmDefinition::path(name).display()
     );
     if let Some(e) = broken {
         msg.push_str(&format!(" (that definition does not load: {e})"));
@@ -1666,8 +1666,8 @@ fn definition_note(name: &str, broken: Option<&std::io::Error>) -> String {
 /// data dir only and the VM re-materializes on the next `start` — removing
 /// it for good means removing it from the host configuration.
 fn rm(name: &str, keep_disk: bool, yes: bool) -> anyhow::Result<()> {
-    use sodabox_common::definition::VmDefinition;
-    use sodabox_common::{paths, storage, vm::VmMeta};
+    use minnixsoda_common::definition::VmDefinition;
+    use minnixsoda_common::{paths, storage, vm::VmMeta};
 
     // The three ways a name can relate to the host config (ADR-0022): not
     // declared (`None` — a plain user VM), declared, or declared but broken
@@ -1802,7 +1802,7 @@ mod tests {
 
     #[test]
     fn log_tail_returns_last_n_lines() {
-        let dir = std::env::temp_dir().join(format!("sodabox-cli-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("minnixsoda-cli-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("supervisor.log");
         std::fs::write(&path, "a\nb\nc\nd\ne\n").unwrap();
@@ -1817,7 +1817,7 @@ mod tests {
 
     #[test]
     fn log_tail_of_a_missing_file_is_a_placeholder_not_a_panic() {
-        let missing = std::env::temp_dir().join("sodabox-cli-does-not-exist.log");
+        let missing = std::env::temp_dir().join("minnixsoda-cli-does-not-exist.log");
         let _ = std::fs::remove_file(&missing);
         assert!(log_tail(&missing, 10).starts_with("(could not read"));
     }

@@ -60,7 +60,7 @@ flake installs the bash, zsh and fish stubs; anyone else sources
 
 ### TUI (ratatui)
 
-- Connects to `$XDG_RUNTIME_DIR/sodabox/<vm>/control.sock`, sends `subscribe`,
+- Connects to `$XDG_RUNTIME_DIR/minnixsoda/<vm>/control.sock`, sends `subscribe`,
   renders a live view:
   - **Egress panel:** recent flows with verdict (allowed/blocked), 5-tuple,
     matched rule / reason, counts. Blocked entries highlighted.

@@ -2,7 +2,7 @@
 //!
 //! Exactly one side is `<vm>:<path>`. Shells out to the system `scp` with the
 //! same hardened, pinned-identity option set as `soda ssh` and sync
-//! ([`sodabox_common::ssh::hardened_ssh_opts`], ADR-0011). Whole-tree transfer
+//! ([`minnixsoda_common::ssh::hardened_ssh_opts`], ADR-0011). Whole-tree transfer
 //! stays with `sync-vm`/`sync-host`; this is for the odd single file. Relative
 //! guest paths resolve against the guest work dir, not the login user's home.
 //! Copying *into* the host asks before overwriting an existing path, since scp
@@ -13,8 +13,8 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use sodabox_common::ssh::{hardened_ssh_opts, scp_bin, SshEndpoint};
-use sodabox_common::vm::VmMeta;
+use minnixsoda_common::ssh::{hardened_ssh_opts, scp_bin, SshEndpoint};
+use minnixsoda_common::vm::VmMeta;
 
 use crate::sync::DEFAULT_REMOTE_DIR;
 
@@ -266,7 +266,7 @@ mod tests {
         let dir = std::env::temp_dir();
         assert_eq!(pull_target("/a/b.txt", &dir), dir.join("b.txt"));
         assert_eq!(pull_target("/a/d/", &dir), dir.join("d"));
-        let file = dir.join("sodabox-cp-test-no-such-file");
+        let file = dir.join("minnixsoda-cp-test-no-such-file");
         assert_eq!(pull_target("/a/b.txt", &file), file);
     }
 }

@@ -1,7 +1,7 @@
-//! Build a guest with sodabox's `mkGuest.nix` and adapt the result into a
+//! Build a guest with minnixsoda's `mkGuest.nix` and adapt the result into a
 //! [`chv::GuestBoot`] (bridging ADR-0012 → the launcher).
 //!
-//! sodabox owns *how* a guest is built: it invokes an impure `nix-build` of the
+//! minnixsoda owns *how* a guest is built: it invokes an impure `nix-build` of the
 //! shipped `mkGuest.nix`, passing the user-owned guest dir (`configuration.nix`
 //! plus npins). The build yields four store paths for the kernel, initrd, erofs
 //! store image and system toplevel, which map directly onto a direct-kernel-boot
@@ -11,17 +11,17 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use sodabox_common::vm::LaunchDisks;
+use minnixsoda_common::vm::LaunchDisks;
 
 use crate::chv::{Disk, GuestBoot, Serial};
 
 /// Environment override for the directory holding `mkGuest.nix` (+ `base.nix`,
 /// `erofs-store.nix`). Set by the packaging wrapper; in a dev
 /// checkout it defaults to the repo's `nix/guest`.
-const GUEST_NIX_DIR_ENV: &str = "SODABOX_GUEST_NIX_DIR";
+const GUEST_NIX_DIR_ENV: &str = "MINNIXSODA_GUEST_NIX_DIR";
 
 /// Environment override for the cloud-hypervisor-visible `nix` binary.
-const NIX_BUILD_ENV: &str = "SODABOX_NIX_BUILD";
+const NIX_BUILD_ENV: &str = "MINNIXSODA_NIX_BUILD";
 
 fn guest_nix_dir() -> PathBuf {
     if let Some(d) = std::env::var_os(GUEST_NIX_DIR_ENV) {

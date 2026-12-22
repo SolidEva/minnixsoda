@@ -1,4 +1,4 @@
-# sodabox base guest module — the non-negotiable "how" of a sodabox guest
+# minnixsoda base guest module — the non-negotiable "how" of a minnixsoda guest
 # (ADR-0012). Layered under the user's configuration.nix by mkGuest.nix.
 #
 # Headless microVM for cloud-hypervisor direct kernel boot (spike 0001). The
@@ -21,7 +21,7 @@
 #     root/                 → bind → /root      (the whole home, so *all* per-tool
 #                                                state survives — no per-dotfile
 #                                                mounts to enumerate)
-#     sodabox/              → sodabox's own state (sshd host key); not mounted
+#     minnixsoda/              → minnixsoda's own state (sshd host key); not mounted
 #
 # Caches under /root (~/.cache, ~/.cargo/registry, …) are bound back onto the
 # data disk by cache-dirs.nix (ADR-0018), so they don't fill the home disk.
@@ -114,7 +114,7 @@
   # (/dev/vdb, always second so its name is deterministic) carrying
   # ssh/authorized_keys and future launch data. Not neededForBoot (consumed by
   # post-boot services); `nofail` so a VM launched without it still boots.
-  fileSystems."/run/sodabox" = {
+  fileSystems."/run/minnixsoda" = {
     device = "/dev/vdb";
     fsType = "erofs";
     options = [
@@ -147,8 +147,8 @@
   };
 
   # The home disk (ADR-0014): the fourth virtio-blk device (/dev/vdd, RW),
-  # mounted at /persistent/home. It carries the home (`root/`) and sodabox's own
-  # state (`sodabox/`, the sshd host key) — the small part of a VM worth keeping
+  # mounted at /persistent/home. It carries the home (`root/`) and minnixsoda's own
+  # state (`minnixsoda/`, the sshd host key) — the small part of a VM worth keeping
   # when the rest is thrown away, which is why it is a disk of its own: the host
   # keeps it for `full` and `home` VMs and makes it scratch only for `none`. Same
   # blank-disk handling as the data disk. Mounted in stage-1 (`neededForBoot`)
@@ -188,7 +188,7 @@
       Type = "oneshot";
       RemainAfterExit = true;
     };
-    script = "mkdir -p /sysroot/persistent/work /sysroot/persistent/home/root /sysroot/persistent/home/sodabox";
+    script = "mkdir -p /sysroot/persistent/work /sysroot/persistent/home/root /sysroot/persistent/home/minnixsoda";
   };
 
   # The home and the work tree, bound out of the two disks. Binding *all* of
@@ -242,24 +242,24 @@
 
   # SSH access (ADR-0011). The supervisor forwards a host-loopback
   # port to this sshd via passt (→ guest:22). Keys come solely from the read-only
-  # config disk mounted at /run/sodabox, so AuthorizedKeysFile points only
+  # config disk mounted at /run/minnixsoda, so AuthorizedKeysFile points only
   # there — the guest cannot add its own keys. Key auth only; root login by key.
   #
   # Host key on the home disk (ADR-0014): a single ed25519 host
-  # key under /persistent/home/sodabox — sodabox's own state, deliberately *not*
+  # key under /persistent/home/minnixsoda — minnixsoda's own state, deliberately *not*
   # inside the persisted home, so sshd-keygen depends on the disk mount alone and
   # the key can't be caught up in anything the user does to /root. sshd-keygen
   # creates it on first boot and reuses it thereafter (its ConditionFileNotEmpty
   # skips regeneration), so the key is **stable across reboots** — which lets the
   # host pin it (TOFU) and do real host-key verification instead of blind trust.
   # A `persist = "none"` VM, whose home disk is scratch, gets its key from the
-  # host instead (sodabox-host-key below). If no disk is present it falls back to
+  # host instead (minnixsoda-host-key below). If no disk is present it falls back to
   # an ephemeral key on the tmpfs root.
   services.openssh = {
     enable = true;
     hostKeys = [
       {
-        path = "/persistent/home/sodabox/ssh_host_ed25519_key";
+        path = "/persistent/home/minnixsoda/ssh_host_ed25519_key";
         type = "ed25519";
       }
     ];
@@ -267,7 +267,7 @@
       PasswordAuthentication = lib.mkDefault false;
       KbdInteractiveAuthentication = lib.mkDefault false;
       PermitRootLogin = lib.mkDefault "prohibit-password";
-      AuthorizedKeysFile = lib.mkDefault "/run/sodabox/ssh/authorized_keys";
+      AuthorizedKeysFile = lib.mkDefault "/run/minnixsoda/ssh/authorized_keys";
     };
   };
   # The host key lives on the home disk, so its generation must wait for that
@@ -289,7 +289,7 @@
   # the host owns the key and ships it on the read-only config disk; install it
   # where sshd looks before sshd-keygen runs, whose ConditionFileNotEmpty then
   # skips generation. Other modes ship no key, and this is skipped.
-  systemd.services.sodabox-host-key = {
+  systemd.services.minnixsoda-host-key = {
     description = "Install the host-provided sshd host key";
     wantedBy = [ "sshd.service" ];
     before = [
@@ -297,18 +297,18 @@
       "sshd.service"
     ];
     after = [
-      "run-sodabox.mount"
+      "run-minnixsoda.mount"
       "persistent-home.mount"
     ];
     wants = [
-      "run-sodabox.mount"
+      "run-minnixsoda.mount"
       "persistent-home.mount"
     ];
-    unitConfig.ConditionPathExists = "/run/sodabox/ssh/ssh_host_ed25519_key";
+    unitConfig.ConditionPathExists = "/run/minnixsoda/ssh/ssh_host_ed25519_key";
     serviceConfig = {
       Type = "oneshot";
       RemainAfterExit = true;
-      ExecStart = "${pkgs.coreutils}/bin/install -D -m 0600 /run/sodabox/ssh/ssh_host_ed25519_key /persistent/home/sodabox/ssh_host_ed25519_key";
+      ExecStart = "${pkgs.coreutils}/bin/install -D -m 0600 /run/minnixsoda/ssh/ssh_host_ed25519_key /persistent/home/minnixsoda/ssh_host_ed25519_key";
     };
   };
 
@@ -317,31 +317,31 @@
   # that is already there, and keep their modes. The marker lives on the home
   # disk next to the host key, so a `full`/`home` VM copies once and owns the
   # files from then on, while a `none` VM (scratch home) gets them at every boot.
-  systemd.services.sodabox-dotfiles = {
+  systemd.services.minnixsoda-dotfiles = {
     description = "Copy the VM's dotfiles into /root";
     wantedBy = [ "multi-user.target" ];
     before = [ "sshd.service" ];
     after = [
-      "run-sodabox.mount"
+      "run-minnixsoda.mount"
       "root.mount"
       "persistent-home.mount"
     ];
     wants = [
-      "run-sodabox.mount"
+      "run-minnixsoda.mount"
       "root.mount"
       "persistent-home.mount"
     ];
     unitConfig = {
-      ConditionPathIsDirectory = "/run/sodabox/dotfiles";
-      ConditionPathExists = "!/persistent/home/sodabox/dotfiles-provisioned";
+      ConditionPathIsDirectory = "/run/minnixsoda/dotfiles";
+      ConditionPathExists = "!/persistent/home/minnixsoda/dotfiles-provisioned";
     };
     serviceConfig = {
       Type = "oneshot";
       RemainAfterExit = true;
     };
     script = ''
-      ${pkgs.coreutils}/bin/cp -rT --preserve=mode --update=none /run/sodabox/dotfiles /root
-      ${pkgs.coreutils}/bin/touch /persistent/home/sodabox/dotfiles-provisioned
+      ${pkgs.coreutils}/bin/cp -rT --preserve=mode --update=none /run/minnixsoda/dotfiles /root
+      ${pkgs.coreutils}/bin/touch /persistent/home/minnixsoda/dotfiles-provisioned
       ${pkgs.coreutils}/bin/sync
     '';
   };
@@ -354,15 +354,15 @@
   # re-applied unconditionally every boot (same "rebuilt each launch" posture
   # as authorized_keys/the config disk) so nothing guest-side can quietly
   # defeat it.
-  systemd.services.sodabox-git-init = {
-    description = "Prepare the sodabox sync work dir as a git push target";
+  systemd.services.minnixsoda-git-init = {
+    description = "Prepare the minnixsoda sync work dir as a git push target";
     wantedBy = [ "multi-user.target" ];
     after = [ "var-work.mount" ];
     requires = [ "var-work.mount" ];
     serviceConfig = {
       Type = "oneshot";
       RemainAfterExit = true;
-      ExecStart = pkgs.writeShellScript "sodabox-git-init" ''
+      ExecStart = pkgs.writeShellScript "minnixsoda-git-init" ''
         set -eu
         dir=/var/work/project
         mkdir -p "$dir"
@@ -415,7 +415,7 @@
   services.getty.autologinUser = lib.mkDefault "root";
   documentation.enable = lib.mkDefault false;
   documentation.nixos.enable = lib.mkDefault false;
-  networking.hostName = lib.mkDefault "sodabox-guest";
+  networking.hostName = lib.mkDefault "minnixsoda-guest";
 
   system.stateVersion = lib.mkDefault "24.11";
 }

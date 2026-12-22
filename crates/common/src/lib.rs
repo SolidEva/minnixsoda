@@ -1,4 +1,4 @@
-//! Shared types for sodabox, used across the CLI, supervisor, filter proxy and
+//! Shared types for minnixsoda, used across the CLI, supervisor, filter proxy and
 //! DNS filter.
 //!
 //! Design references:

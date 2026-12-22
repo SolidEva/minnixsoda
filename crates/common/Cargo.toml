@@ -1,5 +1,5 @@
 [package]
-name = "sodabox-common"
+name = "minnixsoda-common"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

@@ -50,7 +50,7 @@ control.
   host nameserver. Exact flag wiring (`--dns-forward` target vs. redirect) is an
   implementation task tracked in ADR-0005.
 - Keep passt **stock** so we can track upstream (security fixes) without
-  maintaining a fork. All `sodabox`-specific behavior lives in the surrounding
+  maintaining a fork. All `minnixsoda`-specific behavior lives in the surrounding
   netns + proxy.
 
 ## Consequences

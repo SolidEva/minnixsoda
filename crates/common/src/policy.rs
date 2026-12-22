@@ -95,7 +95,7 @@ impl BlocklistEntry {
     }
 }
 
-/// The services sodabox itself offers the guest (ADR-0020). A `service` rule
+/// The services minnixsoda itself offers the guest (ADR-0020). A `service` rule
 /// may only name one of these.
 pub const SERVICES: &[&str] = &[INFERENCE_SERVICE];
 
@@ -135,7 +135,7 @@ impl QuotaMode {
 pub struct ModelAlias {
     /// The name the guest sends as `model`.
     pub alias: String,
-    /// A provider file in `$XDG_CONFIG_HOME/sodabox/providers/`.
+    /// A provider file in `$XDG_CONFIG_HOME/minnixsoda/providers/`.
     pub provider: String,
     /// The model name sent upstream.
     pub model: String,
@@ -211,7 +211,7 @@ pub enum Rule {
         #[serde(default)]
         scope: DomainScope,
     },
-    /// Access to a service sodabox itself offers the guest, e.g. the
+    /// Access to a service minnixsoda itself offers the guest, e.g. the
     /// inference gateway (ADR-0020). Not an egress permit.
     Service { name: String },
 }
@@ -579,7 +579,7 @@ impl Rule {
 
 /// Header written into a freshly-created `policy.toml`.
 pub const POLICY_HEADER: &str =
-    "# sodabox egress policy (deny-by-default). Edit via `soda allow/revoke/block/unblock/policy edit`.\n\
+    "# minnixsoda egress policy (deny-by-default). Edit via `soda allow/revoke/block/unblock/policy edit`.\n\
      # `version` is managed automatically — it bumps on every change.\n";
 
 /// How long [`PolicyFile::lock`] waits for another writer. Writers hold the lock
@@ -1278,7 +1278,7 @@ mod tests {
         use std::time::Duration;
 
         let dir = std::env::temp_dir().join(format!(
-            "sodabox-policy-lock-{}-{:?}",
+            "minnixsoda-policy-lock-{}-{:?}",
             std::process::id(),
             std::thread::current().id()
         ));
@@ -1588,15 +1588,15 @@ initial_quota = 1000
     }
 
     /// Scratch base for the [`VmPolicy::load`] tier tests: `<base>/defs/` is
-    /// pointed at with `SODABOX_SYSTEM_DIR`, `<base>/data/` with
+    /// pointed at with `MINNIXSODA_SYSTEM_DIR`, `<base>/data/` with
     /// `XDG_DATA_HOME`. Callers must hold [`crate::paths::ENV_LOCK`] — the
     /// guards mutate process-global env.
     fn load_fixture(tag: &str) -> std::path::PathBuf {
         let base =
-            std::env::temp_dir().join(format!("sodabox-policy-{tag}-{}", std::process::id()));
+            std::env::temp_dir().join(format!("minnixsoda-policy-{tag}-{}", std::process::id()));
         let _ = crate::paths::remove_dir_quiet(&base);
         std::fs::create_dir_all(base.join("defs/vms/agent")).unwrap();
-        std::fs::create_dir_all(base.join("data/sodabox/agent")).unwrap();
+        std::fs::create_dir_all(base.join("data/minnixsoda/agent")).unwrap();
         base
     }
 
@@ -1621,7 +1621,7 @@ name = \"agent\"\nuser = \"alice\"\ncpus = 1\nmem = \"2048M\"\ndisk = \"8G\"\npe
         )
         .unwrap();
         std::fs::write(base.join("defs/vms/agent/policy.toml"), BASE_POLICY).unwrap();
-        std::fs::write(base.join("data/sodabox/agent/policy.toml"), POISON_POLICY).unwrap();
+        std::fs::write(base.join("data/minnixsoda/agent/policy.toml"), POISON_POLICY).unwrap();
 
         // The base is the whole policy: the data-dir poison is not read…
         let p = VmPolicy::load("agent").unwrap();
@@ -1645,13 +1645,13 @@ name = \"agent\"\nuser = \"alice\"\ncpus = 1\nmem = \"2048M\"\ndisk = \"8G\"\npe
         // No definition.toml, so the name is not declared — and a stray
         // base-looking file under the defs root must not be read either.
         std::fs::write(base.join("defs/vms/agent/policy.toml"), BASE_POLICY).unwrap();
-        std::fs::write(base.join("data/sodabox/agent/policy.toml"), POISON_POLICY).unwrap();
+        std::fs::write(base.join("data/minnixsoda/agent/policy.toml"), POISON_POLICY).unwrap();
 
         let p = VmPolicy::load("agent").unwrap();
         assert_eq!(p.version, 1);
         assert_eq!(p.rules[0].target(), "0.0.0.0/0");
         // A missing data-dir file stays deny-by-default, as before.
-        std::fs::remove_file(base.join("data/sodabox/agent/policy.toml")).unwrap();
+        std::fs::remove_file(base.join("data/minnixsoda/agent/policy.toml")).unwrap();
         let p = VmPolicy::load("agent").unwrap();
         assert_eq!(p.version, 0);
         assert!(p.rules.is_empty());
@@ -1753,7 +1753,7 @@ name = \"agent\"\nuser = \"alice\"\ncpus = 1\nmem = \"2048M\"\ndisk = \"8G\"\npe
             AGENT_DEFINITION,
         )
         .unwrap();
-        std::fs::write(base.join("data/sodabox/agent/policy.toml"), POISON_POLICY).unwrap();
+        std::fs::write(base.join("data/minnixsoda/agent/policy.toml"), POISON_POLICY).unwrap();
 
         // An unparseable base must not become a silent deny-all: the error
         // names the file.

@@ -1,12 +1,12 @@
 [package]
-name = "sodabox-gateway"
+name = "minnixsoda-gateway"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-sodabox-common.workspace = true
+minnixsoda-common.workspace = true
 tokio.workspace = true
 serde_json.workspace = true
 hyper.workspace = true

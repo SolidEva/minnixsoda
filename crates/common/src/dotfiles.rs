@@ -25,7 +25,7 @@ const EVAL_NIX: &str = include_str!(concat!(
 ));
 
 /// Environment override for the `nix-instantiate` binary.
-const NIX_INSTANTIATE_ENV: &str = "SODABOX_NIX_INSTANTIATE";
+const NIX_INSTANTIATE_ENV: &str = "MINNIXSODA_NIX_INSTANTIATE";
 
 /// The file a collection may use to generate files.
 pub const GENERATOR: &str = "default.nix";
@@ -305,7 +305,7 @@ mod tests {
 
     fn tmp(name: &str) -> PathBuf {
         let d =
-            std::env::temp_dir().join(format!("sodabox-dotfiles-{}-{name}", std::process::id()));
+            std::env::temp_dir().join(format!("minnixsoda-dotfiles-{}-{name}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(&d).unwrap();
         d

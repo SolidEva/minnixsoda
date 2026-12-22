@@ -38,7 +38,7 @@ rsync and git stay the default transports.
 - **Host:** the supervisor runs one rootless virtiofsd per VM
   (`--sandbox=namespace`, `--shared-dir <hostdir>`, plus a read-only option for
   `:ro`), with its socket in the runtime dir. It's pinned through
-  `SODABOX_VIRTIOFSD` in the flake wrapper, like the other host tools
+  `MINNIXSODA_VIRTIOFSD` in the flake wrapper, like the other host tools
   ([ADR-0010](0010-packaging-and-rootless.md)). cloud-hypervisor gets
   `--fs tag=share,socket=…` and `--memory …,shared=on`, but only for VMs with a
   share.
@@ -47,7 +47,7 @@ rsync and git stay the default transports.
   when the tag is missing, like the optional data disk.
 - **Guardrails:**
   - `create` refuses `/`, `$HOME`, `/nix/store`, and any path that contains
-    sodabox's config or data dirs or the SSH key, or sits inside them. Paths are
+    minnixsoda's config or data dirs or the SSH key, or sits inside them. Paths are
     canonicalised before they're checked.
   - The default is read-only, so the guest can't write to the host without an
     explicit `:rw`.

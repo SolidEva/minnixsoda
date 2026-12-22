@@ -24,7 +24,7 @@ the read-only config disk, which is rebuilt at every launch (ADR-0011).
 
 ## Decision
 
-A **collection** is a folder under `$XDG_CONFIG_HOME/sodabox/dotfiles/<name>/`
+A **collection** is a folder under `$XDG_CONFIG_HOME/minnixsoda/dotfiles/<name>/`
 holding files for `/root`. `soda create <vm> --dotfiles a,b` merges the
 named collections in order and copies the result into the VM's data dir (later
 collections win, and every conflict prints a warning). Every start ships that
@@ -40,7 +40,7 @@ by Nix and must never contain or read secrets.
 ### Collection format
 
 ```
-$XDG_CONFIG_HOME/sodabox/dotfiles/
+$XDG_CONFIG_HOME/minnixsoda/dotfiles/
   claudecode/
     .claude/settings.json        # plain file → /root/.claude/settings.json
     .claude/CLAUDE.md
@@ -59,7 +59,7 @@ $XDG_CONFIG_HOME/sodabox/dotfiles/
   (`mode` is optional, default `0644`, and no other keys are accepted). `lib`
   comes from the shared guest's pinned nixpkgs (ADR-0012), so
   `lib.recursiveUpdate`, `lib.generators` and `builtins.toJSON` are there to
-  build config files. sodabox only **evaluates** it
+  build config files. minnixsoda only **evaluates** it
   (`nix-instantiate --eval --strict --json`, with the evaluator `nix/dotfiles.nix`
   embedded in the binary) and writes the text itself. Nothing is built. Two
   rules:
@@ -82,11 +82,11 @@ $XDG_CONFIG_HOME/sodabox/dotfiles/
 ### Merging and snapshot
 
 - `create --dotfiles a,b` merges in the order given. If two collections supply
-  the same path, the later one wins and sodabox warns, e.g.
+  the same path, the later one wins and minnixsoda warns, e.g.
   `dotfiles: .claude/settings.json from 'claudecode' replaced by 'claudecode_aws'`.
   An unknown collection or an invalid one fails `create` before any side effect,
   like an unknown profile.
-- The merged tree is written to `$XDG_DATA_HOME/sodabox/<vm>/dotfiles/` (0700),
+- The merged tree is written to `$XDG_DATA_HOME/minnixsoda/<vm>/dotfiles/` (0700),
   and the collection names go into `meta.toml` as a record.
 - **Snapshot semantics** (as for profiles): changing a collection later doesn't
   affect VMs that were already created. The VM's `dotfiles/` folder is its own
@@ -98,9 +98,9 @@ $XDG_CONFIG_HOME/sodabox/dotfiles/
 - At every start the supervisor stages the VM's `dotfiles/` folder into the
   config disk under `dotfiles/`. erofs keeps the mode bits, `--all-root` makes
   every file root-owned, and the image file is 0600 on the host (ADR-0011).
-- The guest service `sodabox-dotfiles` runs after the `/root` bind and before
-  `sshd`. If `/persistent/home/sodabox/dotfiles-provisioned` is missing, it
-  copies `/run/sodabox/dotfiles/` into `/root` without overwriting existing
+- The guest service `minnixsoda-dotfiles` runs after the `/root` bind and before
+  `sshd`. If `/persistent/home/minnixsoda/dotfiles-provisioned` is missing, it
+  copies `/run/minnixsoda/dotfiles/` into `/root` without overwriting existing
   files, then writes the marker.
 - Per persistence mode (ADR-0014): `full` and `home` keep the home disk, so the
   copy happens once and the files belong to the VM from then on. A `none` VM's
@@ -118,13 +118,13 @@ $XDG_CONFIG_HOME/sodabox/dotfiles/
 - **Negative / costs:**
   - Credentials are copied into every VM's data dir that uses them. They're
     deleted with the VM, and the data dir is private to the user.
-  - Inside the guest, `/run/sodabox/dotfiles` stays readable while the VM runs.
+  - Inside the guest, `/run/minnixsoda/dotfiles` stays readable while the VM runs.
     That reveals nothing new: the same files are in `/root`, and the guest is
     meant to have them.
   - A fix to a collection doesn't reach existing VMs.
 - **Risks & open questions:**
   - A `default.nix` can still read a secret into the store against the rules.
-    sodabox can't detect that, so the docs and the collection header have to
+    minnixsoda can't detect that, so the docs and the collection header have to
     say it clearly.
   - The config disk grows with the dotfiles. Collections are expected to be
     small (kilobytes), so there's no size limit for now.
@@ -175,5 +175,5 @@ that make dotfiles better *as config* are fine.
 - **Live links (read the collections at every start):** a VM's setup would
   change without notice when a collection changes, and `none` VMs would differ
   from `full` ones. Snapshot semantics match profiles. Rejected.
-- **Vendor collections shipped by sodabox (like vendor profiles):** not for
+- **Vendor collections shipped by minnixsoda (like vendor profiles):** not for
   now. They can be added later without changing this design.

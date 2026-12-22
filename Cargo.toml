@@ -1,5 +1,5 @@
-# sodabox — rootless microVM sandbox with deny-by-default egress.
-# Workspace layout mirrors the ADRs: a `sodabox` CLI binary over library crates
+# minnixsoda — rootless microVM sandbox with deny-by-default egress.
+# Workspace layout mirrors the ADRs: a `minnixsoda` CLI binary over library crates
 # for the supervisor (ADR-0007), egress filter proxy (ADR-0004), DNS filter
 # (ADR-0005), and shared types (policy/events/protocol, ADR-0006/0009).
 [workspace]
@@ -44,8 +44,8 @@ http-body-util = "0.1"
 bytes = "1"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots", "http2"] }
 # internal crates
-sodabox-common = { path = "crates/common" }
-sodabox-proxy = { path = "crates/proxy" }
-sodabox-dns = { path = "crates/dns" }
-sodabox-gateway = { path = "crates/gateway" }
-sodabox-supervisor = { path = "crates/supervisor" }
+minnixsoda-common = { path = "crates/common" }
+minnixsoda-proxy = { path = "crates/proxy" }
+minnixsoda-dns = { path = "crates/dns" }
+minnixsoda-gateway = { path = "crates/gateway" }
+minnixsoda-supervisor = { path = "crates/supervisor" }

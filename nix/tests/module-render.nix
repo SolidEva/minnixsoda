@@ -1,13 +1,13 @@
 # Render-only NixOS test for the host module (ADR-0022, chunk 8): a plain
 # VM — no nested KVM, no guest build, so it runs on every system — declares
 # VMs and providers through the module and asserts what was rendered under
-# /etc/sodabox:
+# /etc/minnixsoda:
 #
 #   - exactly the four files per VM exist — definition.toml, policy.toml,
 #     guest/configuration.nix, guest/nixpkgs — and the one file per
 #     provider, providers/<name>.toml — and nothing else: the gateway
 #     and model-alias parts of a policy render from
-#     sodabox.vms.<name>.gateway (ADR-0020/0022);
+#     minnixsoda.vms.<name>.gateway (ADR-0020/0022);
 #   - definition.toml is byte-compatible with the CLI's file contract:
 #     crates/common/src/definition.rs pins the Rust side of the same bytes,
 #     so two independent renderers have to keep agreeing. One VM exercises
@@ -42,7 +42,7 @@
 # The module is imported by path the way a non-flake host does (the
 # tarball), and evaluated standalone below to pin the option surface: the
 # per-VM deferred options (gateway, autoStart) must not exist yet — adding
-# them in later commits is non-breaking — and sodabox.providers exposes
+# them in later commits is non-breaking — and minnixsoda.providers exposes
 # exactly the provider options this commit renders.
 #
 # Run: nix build .#checks.x86_64-linux.module-render
@@ -57,21 +57,21 @@ let
   module = import ../nixos-module.nix;
 
   # The module on its own, the way a non-flake host imports it. Doubles as
-  # the option-surface pin: getSubOptions lists what sodabox.vms.<name> and
-  # sodabox.providers.<name> actually declare.
+  # the option-surface pin: getSubOptions lists what minnixsoda.vms.<name> and
+  # minnixsoda.providers.<name> actually declare.
   moduleEval = import "${nixpkgs}/nixos/lib/eval-config.nix" {
     system = pkgs.stdenv.hostPlatform.system;
     modules = [ module ];
   };
-  vmOptionNames = builtins.attrNames (moduleEval.options.sodabox.vms.type.getSubOptions [ ]);
+  vmOptionNames = builtins.attrNames (moduleEval.options.minnixsoda.vms.type.getSubOptions [ ]);
   # `_module` is the submodule machinery's own entry, not an option.
   providerOptionNames = builtins.filter (o: o != "_module") (
-    builtins.attrNames (moduleEval.options.sodabox.providers.type.getSubOptions [ ])
+    builtins.attrNames (moduleEval.options.minnixsoda.providers.type.getSubOptions [ ])
   );
   # The gateway submodule's own surface, the same way.
   gatewayOptionNames = builtins.filter (o: o != "_module") (
     builtins.attrNames (
-      (moduleEval.options.sodabox.vms.type.getSubOptions [ ]).gateway.type.getSubOptions [ ]
+      (moduleEval.options.minnixsoda.vms.type.getSubOptions [ ]).gateway.type.getSubOptions [ ]
     )
   );
 
@@ -112,25 +112,25 @@ let
     [
       {
         assertion = builtins.all (o: !builtins.elem o vmOptionNames) deferred;
-        message = "sodabox.vms.<name> exposes a deferred option — gateway/autoStart are later commits (ADR-0022): ${toString vmOptionNames}";
+        message = "minnixsoda.vms.<name> exposes a deferred option — gateway/autoStart are later commits (ADR-0022): ${toString vmOptionNames}";
       }
       {
         # `user` is gone: a declared VM is host-wide (ADR-0022) — no
         # per-user filtering, so no per-user option.
         assertion = !builtins.elem "user" vmOptionNames;
-        message = "sodabox.vms.<name> still exposes the removed user option: ${toString vmOptionNames}";
+        message = "minnixsoda.vms.<name> still exposes the removed user option: ${toString vmOptionNames}";
       }
       {
         assertion = builtins.all (o: builtins.elem o vmOptionNames) commit1;
-        message = "sodabox.vms.<name> lost a commit-1 option: ${toString vmOptionNames}";
+        message = "minnixsoda.vms.<name> lost a commit-1 option: ${toString vmOptionNames}";
       }
       {
         assertion = builtins.all (o: builtins.elem o vmOptionNames) commit2;
-        message = "sodabox.vms.<name> lost its policy option: ${toString vmOptionNames}";
+        message = "minnixsoda.vms.<name> lost its policy option: ${toString vmOptionNames}";
       }
       {
         assertion = builtins.all (o: builtins.elem o vmOptionNames) commit4;
-        message = "sodabox.vms.<name> lost its gateway option: ${toString vmOptionNames}";
+        message = "minnixsoda.vms.<name> lost its gateway option: ${toString vmOptionNames}";
       }
       {
         # `autoStart` is the remaining later commit; the gateway surface is
@@ -141,17 +141,17 @@ let
             "models"
             "quota"
           ];
-        message = "sodabox.vms.<name>.gateway must expose exactly enable+quota+models (autoStart is a later commit): ${toString gatewayOptionNames}";
+        message = "minnixsoda.vms.<name>.gateway must expose exactly enable+quota+models (autoStart is a later commit): ${toString gatewayOptionNames}";
       }
       {
-        assertion = moduleEval.options.sodabox ? providers;
-        message = "sodabox.providers is missing — this commit renders host-declared providers (ADR-0022)";
+        assertion = moduleEval.options.minnixsoda ? providers;
+        message = "minnixsoda.providers is missing — this commit renders host-declared providers (ADR-0022)";
       }
       {
         assertion =
           builtins.all (o: builtins.elem o providerOptionNames) commit3
           && builtins.all (o: builtins.elem o commit3) providerOptionNames;
-        message = "sodabox.providers.<name> must expose exactly ${toString commit3}: ${toString providerOptionNames}";
+        message = "minnixsoda.providers.<name> must expose exactly ${toString commit3}: ${toString providerOptionNames}";
       }
     ];
 
@@ -220,13 +220,13 @@ let
         system = pkgs.stdenv.hostPlatform.system;
         modules = [
           module
-          { sodabox.providers.${bad.name} = bad.def; }
+          { minnixsoda.providers.${bad.name} = bad.def; }
         ];
       };
     in
     {
       inherit (bad) name why;
-      ok = builtins.tryEval eval.config.environment.etc."sodabox/providers/${bad.name}.toml".source;
+      ok = builtins.tryEval eval.config.environment.etc."minnixsoda/providers/${bad.name}.toml".source;
     }
   ) badProviders;
 
@@ -389,7 +389,7 @@ let
   # — or that could never resolve a provider.
   badModels = [
     {
-      why = "a model whose provider is not declared in sodabox.providers";
+      why = "a model whose provider is not declared in minnixsoda.providers";
       gateway.enable = true;
       gateway.models = [
         {
@@ -491,7 +491,7 @@ let
         modules = [
           module
           {
-            sodabox.vms.bad = {
+            minnixsoda.vms.bad = {
               policy = {
                 inherit (bad) rules;
                 blocklist = bad.blocklist or [ ];
@@ -503,7 +503,7 @@ let
     in
     {
       inherit (bad) why;
-      ok = builtins.tryEval eval.config.environment.etc."sodabox/vms/bad/policy.toml".source;
+      ok = builtins.tryEval eval.config.environment.etc."minnixsoda/vms/bad/policy.toml".source;
     }
   ) badPolicies;
   badGatewayRenders = map (
@@ -514,7 +514,7 @@ let
         modules = [
           module
           {
-            sodabox.vms.bad = {
+            minnixsoda.vms.bad = {
               gateway = bad.gateway;
               policy.rules = bad.rules;
             };
@@ -524,7 +524,7 @@ let
     in
     {
       inherit (bad) why;
-      ok = builtins.tryEval eval.config.environment.etc."sodabox/vms/bad/policy.toml".source;
+      ok = builtins.tryEval eval.config.environment.etc."minnixsoda/vms/bad/policy.toml".source;
     }
   ) badGateways;
   # The model negatives need a provider the membership check accepts —
@@ -537,11 +537,11 @@ let
         modules = [
           module
           {
-            sodabox.providers.ok = {
+            minnixsoda.providers.ok = {
               api = "ollama";
               baseUrl = "http://127.0.0.1:11434";
             };
-            sodabox.vms.bad = {
+            minnixsoda.vms.bad = {
               inherit (bad) gateway;
               policy.rules = [
                 {
@@ -556,36 +556,36 @@ let
     in
     {
       inherit (bad) why;
-      ok = builtins.tryEval eval.config.environment.etc."sodabox/vms/bad/policy.toml".source;
+      ok = builtins.tryEval eval.config.environment.etc."minnixsoda/vms/bad/policy.toml".source;
     }
   ) badModels;
   badAssertions =
     (map (bad: {
       assertion = !bad.ok.success;
-      message = "sodabox.providers.${bad.name} must fail the rebuild (${bad.why})";
+      message = "minnixsoda.providers.${bad.name} must fail the rebuild (${bad.why})";
     }) badRenders)
     ++ (map (bad: {
       assertion = !bad.ok.success;
-      message = "sodabox.vms.bad.policy must fail the rebuild (${bad.why})";
+      message = "minnixsoda.vms.bad.policy must fail the rebuild (${bad.why})";
     }) badPolicyRenders)
     ++ (map (bad: {
       assertion = !bad.ok.success;
-      message = "sodabox.vms.bad.gateway must fail the rebuild (${bad.why})";
+      message = "minnixsoda.vms.bad.gateway must fail the rebuild (${bad.why})";
     }) badGatewayRenders)
     ++ (map (bad: {
       assertion = !bad.ok.success;
-      message = "sodabox.vms.bad.gateway.models must fail the rebuild (${bad.why})";
+      message = "minnixsoda.vms.bad.gateway.models must fail the rebuild (${bad.why})";
     }) badModelRenders);
 in
 {
-  name = "sodabox-module-render";
+  name = "minnixsoda-module-render";
 
   nodes.machine =
     { pkgs, ... }:
     {
       imports = [ module ];
 
-      sodabox.vms = {
+      minnixsoda.vms = {
         # The ADR-0022 example VM: the full option surface.
         agent = {
           cpus = 12;
@@ -681,7 +681,7 @@ in
 
       # Host-declared providers (ADR-0022): the full surface, an env
       # credential with a custom header, and the minimal no-auth shape.
-      sodabox.providers = {
+      minnixsoda.providers = {
         mistral = {
           description = "Mistral La Plateforme";
           api = "mistral";
@@ -711,45 +711,45 @@ in
   # surface is pinned at eval time, not by poking at the booted system.
   testScript =
     lib.throwIf (lib.any (a: !a.assertion) (surfaceAssertions ++ badAssertions))
-      "sodabox module-render: ${
+      "minnixsoda module-render: ${
         (lib.findFirst (a: !a.assertion) null (surfaceAssertions ++ badAssertions)).message
       }"
       ''
         machine.wait_for_unit("multi-user.target")
 
         with subtest("the definitions root holds exactly the rendered files"):
-            listing = machine.succeed("find /etc/sodabox | sort")
+            listing = machine.succeed("find /etc/minnixsoda | sort")
             expected = "\n".join([
-                "/etc/sodabox",
-                "/etc/sodabox/providers",
-                "/etc/sodabox/providers/local.toml",
-                "/etc/sodabox/providers/mistral.toml",
-                "/etc/sodabox/providers/vector.toml",
-                "/etc/sodabox/vms",
-                "/etc/sodabox/vms/agent",
-                "/etc/sodabox/vms/agent/definition.toml",
-                "/etc/sodabox/vms/agent/guest",
-                "/etc/sodabox/vms/agent/guest/configuration.nix",
-                "/etc/sodabox/vms/agent/guest/nixpkgs",
-                "/etc/sodabox/vms/agent/policy.toml",
-                "/etc/sodabox/vms/beta",
-                "/etc/sodabox/vms/beta/definition.toml",
-                "/etc/sodabox/vms/beta/guest",
-                "/etc/sodabox/vms/beta/guest/configuration.nix",
-                "/etc/sodabox/vms/beta/guest/nixpkgs",
-                "/etc/sodabox/vms/beta/policy.toml",
-                "/etc/sodabox/vms/gamma",
-                "/etc/sodabox/vms/gamma/definition.toml",
-                "/etc/sodabox/vms/gamma/guest",
-                "/etc/sodabox/vms/gamma/guest/configuration.nix",
-                "/etc/sodabox/vms/gamma/guest/nixpkgs",
-                "/etc/sodabox/vms/gamma/policy.toml",
-                "/etc/sodabox/vms/gwd",
-                "/etc/sodabox/vms/gwd/definition.toml",
-                "/etc/sodabox/vms/gwd/guest",
-                "/etc/sodabox/vms/gwd/guest/configuration.nix",
-                "/etc/sodabox/vms/gwd/guest/nixpkgs",
-                "/etc/sodabox/vms/gwd/policy.toml",
+                "/etc/minnixsoda",
+                "/etc/minnixsoda/providers",
+                "/etc/minnixsoda/providers/local.toml",
+                "/etc/minnixsoda/providers/mistral.toml",
+                "/etc/minnixsoda/providers/vector.toml",
+                "/etc/minnixsoda/vms",
+                "/etc/minnixsoda/vms/agent",
+                "/etc/minnixsoda/vms/agent/definition.toml",
+                "/etc/minnixsoda/vms/agent/guest",
+                "/etc/minnixsoda/vms/agent/guest/configuration.nix",
+                "/etc/minnixsoda/vms/agent/guest/nixpkgs",
+                "/etc/minnixsoda/vms/agent/policy.toml",
+                "/etc/minnixsoda/vms/beta",
+                "/etc/minnixsoda/vms/beta/definition.toml",
+                "/etc/minnixsoda/vms/beta/guest",
+                "/etc/minnixsoda/vms/beta/guest/configuration.nix",
+                "/etc/minnixsoda/vms/beta/guest/nixpkgs",
+                "/etc/minnixsoda/vms/beta/policy.toml",
+                "/etc/minnixsoda/vms/gamma",
+                "/etc/minnixsoda/vms/gamma/definition.toml",
+                "/etc/minnixsoda/vms/gamma/guest",
+                "/etc/minnixsoda/vms/gamma/guest/configuration.nix",
+                "/etc/minnixsoda/vms/gamma/guest/nixpkgs",
+                "/etc/minnixsoda/vms/gamma/policy.toml",
+                "/etc/minnixsoda/vms/gwd",
+                "/etc/minnixsoda/vms/gwd/definition.toml",
+                "/etc/minnixsoda/vms/gwd/guest",
+                "/etc/minnixsoda/vms/gwd/guest/configuration.nix",
+                "/etc/minnixsoda/vms/gwd/guest/nixpkgs",
+                "/etc/minnixsoda/vms/gwd/policy.toml",
             ]) + "\n"
             assert listing == expected, listing
 
@@ -765,7 +765,7 @@ in
                 'persist = "home"\n'
             )
             assert machine.succeed(
-                "cat /etc/sodabox/vms/agent/definition.toml") == expected_agent
+                "cat /etc/minnixsoda/vms/agent/definition.toml") == expected_agent
             # Defaults render as `create` would record them; an unset homeDisk
             # is omitted, not defaulted in the file.
             expected_beta = (
@@ -776,7 +776,7 @@ in
                 'persist = "full"\n'
             )
             assert machine.succeed(
-                "cat /etc/sodabox/vms/beta/definition.toml") == expected_beta
+                "cat /etc/minnixsoda/vms/beta/definition.toml") == expected_beta
             # B/iB-suffixed sizes pass the module's validation and render
             # as-is — the very strings `storage::parse_size` accepts on the
             # CLI side of the contract (crates/common/src/storage.rs pins
@@ -790,7 +790,7 @@ in
                 'persist = "full"\n'
             )
             assert machine.succeed(
-                "cat /etc/sodabox/vms/gamma/definition.toml") == expected_gamma
+                "cat /etc/minnixsoda/vms/gamma/definition.toml") == expected_gamma
 
         with subtest("provider files are byte-compatible with ProviderSpec"):
             # The Rust side of the same contract:
@@ -807,7 +807,7 @@ in
                 'command = ["pass", "show", "llm/mistral"]\n'
             )
             assert machine.succeed(
-                "cat /etc/sodabox/providers/mistral.toml") == expected_mistral
+                "cat /etc/minnixsoda/providers/mistral.toml") == expected_mistral
             expected_vector = (
                 'api = "openai"\n'
                 'base_url = "https://vector.example/v1"\n'
@@ -817,14 +817,14 @@ in
                 'env = "VECTOR_KEY"\n'
             )
             assert machine.succeed(
-                "cat /etc/sodabox/providers/vector.toml") == expected_vector
+                "cat /etc/minnixsoda/providers/vector.toml") == expected_vector
             # The minimal shape: no auth section at all.
             expected_local = (
                 'api = "ollama"\n'
                 'base_url = "http://127.0.0.1:11434"\n'
             )
             assert machine.succeed(
-                "cat /etc/sodabox/providers/local.toml") == expected_local
+                "cat /etc/minnixsoda/providers/local.toml") == expected_local
 
         def check_policy(text, body):
             """Assert a rendered policy.toml: the provenance header and the
@@ -834,7 +834,7 @@ in
             head, sep, rest = text.partition("version = ")
             assert sep, text
             assert head.startswith(
-                "# sodabox egress policy for a VM declared in the host config"), text
+                "# minnixsoda egress policy for a VM declared in the host config"), text
             assert head.endswith("to a running VM.\n"), text
             version_line, nl, body_text = rest.partition("\n")
             assert nl and version_line.isdigit(), text
@@ -880,14 +880,14 @@ in
                 'scope = "subdomains"\n'
             )
             check_policy(
-                machine.succeed("cat /etc/sodabox/vms/agent/policy.toml"),
+                machine.succeed("cat /etc/minnixsoda/vms/agent/policy.toml"),
                 expected_body,
             )
             # A VM with no policy renders a declared deny-by-default — the
             # header and a version, nothing else, and no missing-file case
             # for the CLI to handle.
             check_policy(
-                machine.succeed("cat /etc/sodabox/vms/beta/policy.toml"),
+                machine.succeed("cat /etc/minnixsoda/vms/beta/policy.toml"),
                 "",
             )
             # The gateway half (ADR-0020/0022): `[gateway]` between the
@@ -916,14 +916,14 @@ in
                 'quota = "unlimited"\n'
             )
             check_policy(
-                machine.succeed("cat /etc/sodabox/vms/gwd/policy.toml"),
+                machine.succeed("cat /etc/minnixsoda/vms/gwd/policy.toml"),
                 expected_gwd_body,
             )
 
         with subtest("the guest configuration is generated from the definition"):
-            conf = machine.succeed("cat /etc/sodabox/vms/agent/guest/configuration.nix")
+            conf = machine.succeed("cat /etc/minnixsoda/vms/agent/guest/configuration.nix")
             assert conf.startswith(
-                "# Generated by the sodabox NixOS module"), conf
+                "# Generated by the minnixsoda NixOS module"), conf
             assert 'networking.hostName = "agent";' in conf, conf
             assert "programs.git.enable = true;" in conf, conf
             assert "environment.systemPackages = [" in conf, conf
@@ -937,7 +937,7 @@ in
             assert "-hello-" in pkg_lines[0], conf
             machine.succeed("test -e {}".format(pkg_lines[0].strip()))
             # A VM without packages or extraConfig gets just the owned keys.
-            conf = machine.succeed("cat /etc/sodabox/vms/beta/guest/configuration.nix")
+            conf = machine.succeed("cat /etc/minnixsoda/vms/beta/guest/configuration.nix")
             assert 'networking.hostName = "beta";' in conf, conf
             assert "environment.systemPackages = [ ];" in conf, conf
             assert "programs.git" not in conf, conf
@@ -948,18 +948,18 @@ in
             for vm in ["agent", "beta", "gamma", "gwd"]:
                 for f in ["definition.toml", "policy.toml", "guest/configuration.nix"]:
                     target = machine.succeed(
-                        "readlink -f /etc/sodabox/vms/{}/{}".format(vm, f)).strip()
+                        "readlink -f /etc/minnixsoda/vms/{}/{}".format(vm, f)).strip()
                     assert target.startswith("/nix/store/"), (vm, f, target)
             for vm in ["agent", "beta", "gamma", "gwd"]:
                 pin = machine.succeed(
-                    "readlink -f /etc/sodabox/vms/{}/guest/nixpkgs".format(vm)).strip()
+                    "readlink -f /etc/minnixsoda/vms/{}/guest/nixpkgs".format(vm)).strip()
                 assert pin.startswith("/nix/store/"), (vm, pin)
             for p in ["local", "mistral", "vector"]:
                 target = machine.succeed(
-                    "readlink -f /etc/sodabox/providers/{}.toml".format(p)).strip()
+                    "readlink -f /etc/minnixsoda/providers/{}.toml".format(p)).strip()
                 assert target.startswith("/nix/store/"), (p, target)
             # The default pin is the host's own nixpkgs source (ADR-0022).
             assert machine.succeed(
-                "readlink -f /etc/sodabox/vms/beta/guest/nixpkgs").strip() == "${nixpkgs.outPath}"
+                "readlink -f /etc/minnixsoda/vms/beta/guest/nixpkgs").strip() == "${nixpkgs.outPath}"
       '';
 }

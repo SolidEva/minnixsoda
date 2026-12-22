@@ -27,7 +27,7 @@ in `/root` stays on the home disk.
 ## Details
 
 - `nix/guest/cache-dirs.nix` (imported by `base.nix`) defines
-  `sodabox.cacheDirs`, a list of paths relative to `/root`. The default:
+  `minnixsoda.cacheDirs`, a list of paths relative to `/root`. The default:
   `.cache`, `.cargo/registry`, `.cargo/git`, `.rustup/toolchains`,
   `.rustup/downloads`, `go/pkg/mod`, `.npm`, `.local/share/pnpm/store`,
   `.bun/install/cache`, `.gradle/caches`, `.m2/repository`.
@@ -40,7 +40,7 @@ in `/root` stays on the home disk.
   reason the rest of the layout is (ADR-0014): tmpfiles would run too late, and
   the `nofail` bind would fail silently. systemd creates the mount points itself.
 - Users extend the list in their guest `configuration.nix` (ADR-0012), e.g.
-  `sodabox.cacheDirs = options.sodabox.cacheDirs.default ++ [ ".foo/cache" ];`,
+  `minnixsoda.cacheDirs = options.minnixsoda.cacheDirs.default ++ [ ".foo/cache" ];`,
   or replace it.
 
 Resulting behaviour per mode (ADR-0014):

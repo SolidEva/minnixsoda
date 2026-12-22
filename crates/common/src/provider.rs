@@ -6,7 +6,7 @@
 //! module, ADR-0022) or the user's own [`paths::providers_dir`] — host-wide
 //! and never copied into a VM. It holds the *how* (endpoint, API kind,
 //! credential source); a VM's `policy.toml` holds the *what* (which aliases
-//! use it). sodabox stores no secret itself: the credential comes from a
+//! use it). minnixsoda stores no secret itself: the credential comes from a
 //! command or an environment variable when the gateway first needs it.
 //!
 //! Which files a lookup sees depends on who is asking ([`Provenance`]): a
@@ -78,7 +78,7 @@ fn default_auth_header() -> String {
 pub enum Provenance {
     /// `<system_root>/providers/` — host config, read-only by construction.
     Host,
-    /// `$XDG_CONFIG_HOME/sodabox/providers/` — the user's own.
+    /// `$XDG_CONFIG_HOME/minnixsoda/providers/` — the user's own.
     User,
 }
 
@@ -392,15 +392,15 @@ api = \"openai\"\nbase_url = \"https://vector.example/v1\"\n\n[auth]\nheader = \
     }
 
     /// Scratch base for the resolution tests: `<base>/defs/` is pointed at
-    /// with `SODABOX_SYSTEM_DIR`, `<base>/config/` with `XDG_CONFIG_HOME`.
+    /// with `MINNIXSODA_SYSTEM_DIR`, `<base>/config/` with `XDG_CONFIG_HOME`.
     /// Callers must hold [`crate::paths::ENV_LOCK`] — the guards mutate
     /// process-global env.
     fn fixture(tag: &str) -> PathBuf {
         let base =
-            std::env::temp_dir().join(format!("sodabox-providers-{tag}-{}", std::process::id()));
+            std::env::temp_dir().join(format!("minnixsoda-providers-{tag}-{}", std::process::id()));
         let _ = crate::paths::remove_dir_quiet(&base);
         std::fs::create_dir_all(base.join("defs/vms/agent")).unwrap();
-        std::fs::create_dir_all(base.join("config/sodabox/providers")).unwrap();
+        std::fs::create_dir_all(base.join("config/minnixsoda/providers")).unwrap();
         base
     }
 
@@ -422,7 +422,7 @@ name = \"agent\"\nuser = \"alice\"\ncpus = 1\nmem = \"2048M\"\ndisk = \"8G\"\npe
         std::fs::write(base.join("defs/vms/agent/definition.toml"), DEFINITION).unwrap();
         std::fs::create_dir_all(base.join("defs/providers")).unwrap();
         std::fs::write(base.join("defs/providers/p.toml"), HOST_FILE).unwrap();
-        std::fs::write(base.join("config/sodabox/providers/p.toml"), USER_FILE).unwrap();
+        std::fs::write(base.join("config/minnixsoda/providers/p.toml"), USER_FILE).unwrap();
 
         // The VM's lookup sees the host file…
         assert_eq!(Provenance::for_vm("agent").unwrap(), Provenance::Host);
@@ -445,12 +445,12 @@ name = \"agent\"\nuser = \"alice\"\ncpus = 1\nmem = \"2048M\"\ndisk = \"8G\"\npe
         // whole world — and a same-named host file must not win or fill.
         std::fs::create_dir_all(base.join("defs/providers")).unwrap();
         std::fs::write(base.join("defs/providers/p.toml"), HOST_FILE).unwrap();
-        std::fs::write(base.join("config/sodabox/providers/p.toml"), USER_FILE).unwrap();
+        std::fs::write(base.join("config/minnixsoda/providers/p.toml"), USER_FILE).unwrap();
 
         assert_eq!(Provenance::for_vm("agent").unwrap(), Provenance::User);
         let p = Provider::load_for_vm("agent", "p").unwrap();
         assert_eq!(p.spec.base_url, "http://user.test:1");
-        std::fs::remove_file(base.join("config/sodabox/providers/p.toml")).unwrap();
+        std::fs::remove_file(base.join("config/minnixsoda/providers/p.toml")).unwrap();
         assert!(Provider::load_for_vm("agent", "p").is_err());
         let _ = crate::paths::remove_dir_quiet(&base);
     }
@@ -462,7 +462,7 @@ name = \"agent\"\nuser = \"alice\"\ncpus = 1\nmem = \"2048M\"\ndisk = \"8G\"\npe
         let _env = crate::paths::ConfigHomeGuard::set(&base.join("config"));
         let _sys = crate::paths::SystemDirGuard::set(&base.join("defs"));
         std::fs::write(base.join("defs/vms/agent/definition.toml"), "# broken\n").unwrap();
-        std::fs::write(base.join("config/sodabox/providers/p.toml"), USER_FILE).unwrap();
+        std::fs::write(base.join("config/minnixsoda/providers/p.toml"), USER_FILE).unwrap();
 
         let err = Provenance::for_vm("agent").unwrap_err();
         assert!(
@@ -483,7 +483,7 @@ name = \"agent\"\nuser = \"alice\"\ncpus = 1\nmem = \"2048M\"\ndisk = \"8G\"\npe
         let _sys = crate::paths::SystemDirGuard::set(&base.join("defs"));
         std::fs::create_dir_all(base.join("defs/providers")).unwrap();
         std::fs::write(base.join("defs/providers/p.toml"), HOST_FILE).unwrap();
-        std::fs::write(base.join("config/sodabox/providers/p.toml"), USER_FILE).unwrap();
+        std::fs::write(base.join("config/minnixsoda/providers/p.toml"), USER_FILE).unwrap();
 
         // The host definition wins on a collision…
         let (p, provenance) = Provider::resolve("p").unwrap();
@@ -499,11 +499,11 @@ name = \"agent\"\nuser = \"alice\"\ncpus = 1\nmem = \"2048M\"\ndisk = \"8G\"\npe
         assert!(Provider::resolve("p").is_err());
         // Both missing: the error names both places to look.
         std::fs::remove_file(base.join("defs/providers/p.toml")).unwrap();
-        std::fs::remove_file(base.join("config/sodabox/providers/p.toml")).unwrap();
+        std::fs::remove_file(base.join("config/minnixsoda/providers/p.toml")).unwrap();
         let err = Provider::resolve("p").unwrap_err();
         assert!(err.contains("expected"), "{err}");
         assert!(err.contains("defs/providers/p.toml"), "{err}");
-        assert!(err.contains("config/sodabox/providers/p.toml"), "{err}");
+        assert!(err.contains("config/minnixsoda/providers/p.toml"), "{err}");
         let _ = crate::paths::remove_dir_quiet(&base);
     }
 
@@ -514,7 +514,7 @@ name = \"agent\"\nuser = \"alice\"\ncpus = 1\nmem = \"2048M\"\ndisk = \"8G\"\npe
         let _env = crate::paths::ConfigHomeGuard::set(&base.join("config"));
         let _sys = crate::paths::SystemDirGuard::set(&base.join("defs"));
         let host = base.join("defs/providers");
-        let user = base.join("config/sodabox/providers");
+        let user = base.join("config/minnixsoda/providers");
         std::fs::create_dir_all(&host).unwrap();
         std::fs::write(host.join("a.toml"), HOST_FILE).unwrap();
         std::fs::write(host.join("b.toml"), HOST_FILE).unwrap();

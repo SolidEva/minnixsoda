@@ -1,7 +1,7 @@
 //! Per-VM control + event unix socket (ADR-0007).
 //!
 //! Each supervisor exposes a user-only (`0600`) unix socket at
-//! `$XDG_RUNTIME_DIR/sodabox/<vm>/control.sock` speaking **newline-delimited
+//! `$XDG_RUNTIME_DIR/minnixsoda/<vm>/control.sock` speaking **newline-delimited
 //! JSON**: one [`Request`] object per line in, one [`Response`] object per line
 //! out (`serde_json` never emits an embedded newline, so `\n` is a safe frame
 //! delimiter). [`Request::Subscribe`] is the exception — the server acks with
@@ -27,11 +27,11 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::broadcast;
 
-use sodabox_common::event::{now_ts, Event};
-use sodabox_common::paths;
-use sodabox_common::policy::VmPolicy;
-use sodabox_common::protocol::{Request, Response};
-use sodabox_common::quota::Balances;
+use minnixsoda_common::event::{now_ts, Event};
+use minnixsoda_common::paths;
+use minnixsoda_common::policy::VmPolicy;
+use minnixsoda_common::protocol::{Request, Response};
+use minnixsoda_common::quota::Balances;
 
 /// The VM-runtime operations the control socket dispatches to. Methods are
 /// synchronous: they only touch in-memory state (behind the supervisor's own
@@ -67,7 +67,7 @@ pub trait ControlHandler: Send + Sync + 'static {
         Err("this supervisor holds no pending requests".to_string())
     }
     /// The live parked requests (ADR-0021). Default: none.
-    fn request_list(&self) -> Vec<sodabox_common::request::PendingRequest> {
+    fn request_list(&self) -> Vec<minnixsoda_common::request::PendingRequest> {
         Vec::new()
     }
 }
@@ -81,7 +81,7 @@ pub struct ControlServer<H: ControlHandler> {
 }
 
 impl<H: ControlHandler> ControlServer<H> {
-    /// Bind the control socket for `vm` under `$XDG_RUNTIME_DIR/sodabox/<vm>/`.
+    /// Bind the control socket for `vm` under `$XDG_RUNTIME_DIR/minnixsoda/<vm>/`.
     pub fn bind(vm: &str, handler: Arc<H>) -> io::Result<Self> {
         Self::bind_at(paths::runtime_dir(vm).join("control.sock"), handler)
     }
@@ -360,7 +360,7 @@ mod tests {
     use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
     use std::sync::Mutex;
 
-    use sodabox_common::event::{Event, Verdict};
+    use minnixsoda_common::event::{Event, Verdict};
 
     /// In-memory stand-in for the supervisor's runtime state.
     struct MockHandler {
@@ -422,7 +422,7 @@ mod tests {
     fn unique_sock() -> PathBuf {
         static N: AtomicU32 = AtomicU32::new(0);
         let n = N.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!("sodabox-control-{}-{n}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("minnixsoda-control-{}-{n}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         dir.join("control.sock")
     }

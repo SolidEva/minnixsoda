@@ -27,10 +27,10 @@ use std::process::{Command, Stdio};
 pub const DEFAULT_MARK: u32 = 0x111;
 pub const DEFAULT_TABLE_ID: u32 = 100;
 /// Our nft table name in the netns.
-pub const NFT_TABLE: &str = "sodabox";
+pub const NFT_TABLE: &str = "minnixsoda";
 
 fn nft_bin() -> OsString {
-    std::env::var_os("SODABOX_NFT").unwrap_or_else(|| OsString::from("nft"))
+    std::env::var_os("MINNIXSODA_NFT").unwrap_or_else(|| OsString::from("nft"))
 }
 
 /// Egress interception parameters for one VM's netns.
@@ -50,7 +50,7 @@ pub struct EgressRules {
     /// whose in-netns hop connects to passt's inbound listener on `127.0.0.1`.
     /// Safe: guest egress is never loopback→loopback — passt rewrites it to a
     /// real destination before it hits this hook — so this can only ever match
-    /// sodabox's own intra-netns plumbing, never a guest connection.
+    /// minnixsoda's own intra-netns plumbing, never a guest connection.
     pub allow_loopback: bool,
     /// Drop ICMP egress by default (fail-closed; passt guest ping stays blocked).
     pub drop_icmp: bool,
@@ -199,8 +199,8 @@ mod tests {
         let r = EgressRules::new(18443, 18053);
         let s = r.nft_ruleset();
         // Recreate-from-scratch preamble.
-        assert!(s.contains("add table ip sodabox"));
-        assert!(s.contains("delete table ip sodabox"));
+        assert!(s.contains("add table ip minnixsoda"));
+        assert!(s.contains("delete table ip minnixsoda"));
         // OUTPUT marks both protocols; PREROUTING TPROXYs them.
         assert!(s.contains("meta l4proto tcp meta mark set 0x111"));
         assert!(s.contains("meta l4proto udp meta mark set 0x111"));

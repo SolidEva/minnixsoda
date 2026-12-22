@@ -3,21 +3,21 @@
 #
 # /root lives on the small home disk (ADR-0014) because it holds the tool
 # config worth keeping. Package managers also write their caches there, and
-# those fill the disk quickly. Each directory listed in `sodabox.cacheDirs` is
+# those fill the disk quickly. Each directory listed in `minnixsoda.cacheDirs` is
 # bound from the data disk instead:
 #
 #   /persistent/cache/<dir>  → bind → /root/<dir>
 #
 # So caches follow the data disk: kept in `full`, scratch in `home`/`none`. The
 # guest still never knows the mode. Users extend the list in their
-# configuration.nix (`sodabox.cacheDirs = options.sodabox.cacheDirs.default ++
+# configuration.nix (`minnixsoda.cacheDirs = options.minnixsoda.cacheDirs.default ++
 # [ … ]`) or replace it.
 { config, lib, ... }:
 let
-  cfg = config.sodabox;
+  cfg = config.minnixsoda;
 in
 {
-  options.sodabox.cacheDirs = lib.mkOption {
+  options.minnixsoda.cacheDirs = lib.mkOption {
     type = lib.types.listOf lib.types.str;
     default = [
       ".cache" # XDG cache: pip, uv, go build cache, nix eval cache, …
@@ -43,7 +43,7 @@ in
   config = {
     assertions = map (dir: {
       assertion = dir != "" && !lib.hasPrefix "/" dir && !lib.elem ".." (lib.splitString "/" dir);
-      message = "sodabox.cacheDirs: `${dir}` must be a relative path under /root without `..`";
+      message = "minnixsoda.cacheDirs: `${dir}` must be a relative path under /root without `..`";
     }) cfg.cacheDirs;
 
     # Bind sources must exist before stage 2 mounts them, the same reason the

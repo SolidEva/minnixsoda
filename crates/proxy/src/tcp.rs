@@ -42,7 +42,7 @@ const CLIENT_GONE_POLL: Duration = Duration::from_secs(1);
 
 /// Keepalive on the guest side while a dial is outstanding: keeps an idle held
 /// connection alive, and with these timings notices a dead peer (10 + 3 × 5 s)
-/// within [`sodabox_common::request::REQUEST_TTL`].
+/// within [`minnixsoda_common::request::REQUEST_TTL`].
 fn hold_keepalive() -> TcpKeepalive {
     TcpKeepalive::new()
         .with_time(Duration::from_secs(10))
@@ -123,7 +123,7 @@ pub struct TransparentProxy<D: Dialer> {
 /// Boxed future alias for [`LocalService::serve`].
 pub type ServeFuture = Pin<Box<dyn Future<Output = ()> + Send>>;
 
-/// A service sodabox itself offers the guest at a reserved address, e.g. the
+/// A service minnixsoda itself offers the guest at a reserved address, e.g. the
 /// inference gateway (ADR-0020). Connections to that address are handed to it
 /// instead of being dialed out; it decides whether the guest may use it.
 pub trait LocalService: Send + Sync + 'static {
@@ -445,7 +445,7 @@ mod tests {
         let time = sock.keepalive_time().unwrap();
         let interval = sock.keepalive_interval().unwrap();
         let retries = sock.keepalive_retries().unwrap();
-        assert!(time + interval * retries < sodabox_common::request::REQUEST_TTL);
+        assert!(time + interval * retries < minnixsoda_common::request::REQUEST_TTL);
     }
 
     #[tokio::test]
@@ -559,7 +559,7 @@ mod tests {
     /// destination (not the proxy's own addr). Requires CAP_NET_ADMIN and
     /// nft/ip; ignored in normal runs. Invoke inside a fresh netns:
     ///   unshare -Un --map-root-user \
-    ///     cargo test -p sodabox-proxy -- --ignored tproxy_recovers_original_dst
+    ///     cargo test -p minnixsoda-proxy -- --ignored tproxy_recovers_original_dst
     #[tokio::test]
     #[ignore = "needs netns + CAP_NET_ADMIN + nft/ip"]
     async fn tproxy_recovers_original_dst() {
@@ -581,11 +581,11 @@ mod tests {
         sh("ip route add default dev lo");
         // Mark only traffic to the fake dst so the proxy's own dial to the echo
         // (127.0.0.1) is not re-intercepted; TPROXY it to our listener.
-        sh("nft add table ip sodabox");
-        sh("nft add chain ip sodabox out '{ type route hook output priority mangle; policy accept; }'");
-        sh("nft add rule ip sodabox out ip daddr 192.0.2.7 meta l4proto tcp meta mark set 0x111");
-        sh("nft add chain ip sodabox pre '{ type filter hook prerouting priority mangle; policy accept; }'");
-        sh("nft add rule ip sodabox pre meta l4proto tcp meta mark 0x111 tproxy to :18443 accept");
+        sh("nft add table ip minnixsoda");
+        sh("nft add chain ip minnixsoda out '{ type route hook output priority mangle; policy accept; }'");
+        sh("nft add rule ip minnixsoda out ip daddr 192.0.2.7 meta l4proto tcp meta mark set 0x111");
+        sh("nft add chain ip minnixsoda pre '{ type filter hook prerouting priority mangle; policy accept; }'");
+        sh("nft add rule ip minnixsoda pre meta l4proto tcp meta mark 0x111 tproxy to :18443 accept");
 
         let echo = spawn_echo().await;
         let seen = Arc::new(Mutex::new(Vec::new()));

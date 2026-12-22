@@ -24,9 +24,9 @@ exact SSH identity ADR-0011 established.
 
 The host's **git** can treat a VM as a plain remote. `soda git-remote
 <vm>` configures a git remote named after the VM in the cwd's repo, routed
-through git's `ext::` helper and sodabox's existing hardened SSH identity;
+through git's `ext::` helper and minnixsoda's existing hardened SSH identity;
 from then on the user runs **unwrapped** `git push <vm>` / `git pull <vm>` —
-sodabox does not wrap push or pull itself. The guest's `/var/work/project`
+minnixsoda does not wrap push or pull itself. The guest's `/var/work/project`
 (the same directory rsync already uses) is kept a normal, non-bare working
 tree, made push-safe with `receive.denyCurrentBranch = updateInstead` (git
 ≥2.4).
@@ -43,7 +43,7 @@ the port **per-VM state** (`meta.toml: ssh_port`), so it is now stable — but
 `ext::` remains the right choice:
 
 - The endpoint file stays the client-facing source of truth, and the port *can*
-  still be reassigned (a non-sodabox process holding it at boot), which would
+  still be reassigned (a non-minnixsoda process holding it at boot), which would
   silently break a baked-in URL in exactly the case hardest to debug.
 - Resolving per invocation gives a real error ("start it with networking first")
   when the VM is down, instead of a connection refused against a dead port.
@@ -75,7 +75,7 @@ any number of VM restarts with zero reconfiguration.
 
 - `pkgs.git` joins `pkgs.rsync` in the non-negotiable base image
   (`nix/guest/base.nix`) — both are host↔guest sync transports.
-- A stage-2 systemd oneshot (`sodabox-git-init`, after `var-work.mount`) runs
+- A stage-2 systemd oneshot (`minnixsoda-git-init`, after `var-work.mount`) runs
   every boot: `mkdir -p /var/work/project`, `git init` only if `.git` is
   absent, then unconditionally `git config receive.denyCurrentBranch
   updateInstead`. Idempotent and order-independent with rsync: a VM that has
@@ -98,7 +98,7 @@ out): once the guest has its own commits on the checked-out branch, a host push
 to that branch is non-fast-forward, and `updateInstead` can't help with that.
 In practice it was also bypassed entirely: `sync-vm` rsyncs the host's
 `.git/config` over the guest's, wiping the `updateInstead` that
-`sodabox-git-init` applied at boot, so pushes failed with the stock
+`minnixsoda-git-init` applied at boot, so pushes failed with the stock
 "refusing to update checked out branch".
 
 `soda git-remote` therefore also pins
@@ -124,7 +124,7 @@ branch with an explicit `git push <vm> <src>:refs/heads/<dst>`.
 ### No added confirm/dry-run layer
 
 Unlike rsync's asymmetric, careful-pull design (ADR-0011), git push/pull get
-**no** sodabox-side wrapping. git's own non-fast-forward rejection and
+**no** minnixsoda-side wrapping. git's own non-fast-forward rejection and
 `updateInstead`'s dirty-worktree refusal already provide a structural,
 content-aware safety property that is strictly stronger than rsync's
 dry-run-and-confirm UX (which exists only because a raw-file overwrite can
@@ -175,9 +175,9 @@ has no way to locate.
   = updateInstead` gets the same end result as a stock git config line, with
   no custom hook script to maintain and only one working directory to reason
   about.
-- **A `sodabox`-wrapped push/pull with its own confirm/dry-run step**
+- **A `minnixsoda`-wrapped push/pull with its own confirm/dry-run step**
   (mirroring `sync-host`) — rejected: git's own non-fast-forward and
   `updateInstead` refusals are a strictly stronger, content-aware safety
-  property than rsync's file-list-and-confirm UX, so a sodabox wrapper would
+  property than rsync's file-list-and-confirm UX, so a minnixsoda wrapper would
   be redundant and would defeat the goal of plain, unwrapped `git
   push`/`git pull`.

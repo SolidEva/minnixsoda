@@ -32,7 +32,7 @@ soda start vm1
         ├─ passt(vm1)          (in netns)
         ├─ filter proxy(vm1)   (Rust, in-process or child)
         └─ dns filter(vm1)     (Rust, in-process or child)
-      exposes: $XDG_RUNTIME_DIR/sodabox/vm1/control.sock
+      exposes: $XDG_RUNTIME_DIR/minnixsoda/vm1/control.sock
 ```
 
 - The supervisor creates the user+network namespace and holds it for the VM's
@@ -44,9 +44,9 @@ soda start vm1
 
 ### Discovery & layout
 
-- Runtime state under `$XDG_RUNTIME_DIR/sodabox/<vm>/`: `control.sock`, `pid`,
+- Runtime state under `$XDG_RUNTIME_DIR/minnixsoda/<vm>/`: `control.sock`, `pid`,
   console socket, passt/chv sockets.
-- Persistent state under `$XDG_DATA_HOME/sodabox/<vm>/`: disk image, policy,
+- Persistent state under `$XDG_DATA_HOME/minnixsoda/<vm>/`: disk image, policy,
   metadata ([ADR-0008](0008-persistent-storage.md)).
 - `soda ls` enumerates VMs by scanning these dirs and probing sockets.
 

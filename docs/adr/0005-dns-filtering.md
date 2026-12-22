@@ -60,7 +60,7 @@ allow domain example.com             # resolvable + resolved IPs reachable (any 
 
 ```
 guest app → guest stub (127.0.0.53) → 192.0.2.53 (guest's sole nameserver)
-   → passt --dns-forward maps guest DNS onto the sodabox filtering resolver
+   → passt --dns-forward maps guest DNS onto the minnixsoda filtering resolver
       ├─ QNAME in domain allowlist?  ── no ──> REFUSED  (+ emit dns_blocked)
       │        yes
       ├─ resolve upstream via host /etc/resolv.conf

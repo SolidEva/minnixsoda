@@ -1,15 +1,15 @@
 //! Vendor policy profiles and the `soda profile` verbs (ADR-0015).
 //!
-//! sodabox ships a few profiles embedded in the binary and keeps them current
+//! minnixsoda ships a few profiles embedded in the binary and keeps them current
 //! in the profiles dir: unlike the guest input (ADR-0012), a vendor profile is
-//! sodabox's file, rewritten whenever it differs from the shipped copy. Users
+//! minnixsoda's file, rewritten whenever it differs from the shipped copy. Users
 //! customise by copying one to a new name; every other file there is theirs.
 
 use std::fs;
 use std::io;
 
-use sodabox_common::paths;
-use sodabox_common::profile::{self, Profile};
+use minnixsoda_common::paths;
+use minnixsoda_common::profile::{self, Profile};
 
 /// The shipped profiles, embedded from the repo's `profiles/`.
 const VENDOR: &[(&str, &str)] = &[
@@ -135,7 +135,7 @@ mod tests {
             assert!(p.description().is_some(), "{name} has no description");
             assert!(p.rules().next().is_some(), "{name} has no rules");
             assert!(
-                text.contains("MANAGED BY SODABOX"),
+                text.contains("MANAGED BY MINNIXSODA"),
                 "{name} lacks the managed-file warning"
             );
         }

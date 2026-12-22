@@ -1,8 +1,8 @@
 //! The gateway's view of the quota ledger: balances in memory, every change
 //! appended to the ledger first (ADR-0020).
 
-use sodabox_common::event::now_ts;
-use sodabox_common::quota::{Balances, Entry, Ledger, Reason};
+use minnixsoda_common::event::now_ts;
+use minnixsoda_common::quota::{Balances, Entry, Ledger, Reason};
 
 pub struct QuotaBook {
     ledger: Ledger,

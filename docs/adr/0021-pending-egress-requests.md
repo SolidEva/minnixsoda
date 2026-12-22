@@ -44,7 +44,7 @@ holding is only for the undecided case.
 
 *Amended 2026-12-19 ([ADR-0022](0022-declarative-vms-nixos-module.md)).* A VM
 declared in the host config has no runtime-editable policy: approve and deny
-are refused there with a pointer at `sodabox.vms.<name>.policy` (approving
+are refused there with a pointer at `minnixsoda.vms.<name>.policy` (approving
 *is* a rule, and there is no file to write that anything reads) until the
 base ∪ overlay merge lands.
 
@@ -306,7 +306,7 @@ unblocks one entry (they differ by what they refuse), and the footer says which.
   key `n` cycles the mode:
   `off | notification | bell | all` — which of the two mechanisms (or neither,
   or both) is emitted. The mode persists in the CLI/TUI config in the config
-  dir (`$XDG_CONFIG_HOME/sodabox/tui.toml`, key `notify`), so it survives
+  dir (`$XDG_CONFIG_HOME/minnixsoda/tui.toml`, key `notify`), so it survives
   restarts. Only `RequestPending` notifies; resolved requests do not. The TUI
   must emit the escape sequences itself (stdout), since it is the process
   attached to the user's terminal. Default: `all` — a pending request is

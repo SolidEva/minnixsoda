@@ -1,10 +1,10 @@
-# sodabox
+# minnixsoda
 
-![sodabox](./docs/assets/readme_header.png)
+![minnixsoda](./docs/assets/readme_header.png)
 
 microVMs for agents, analyses and experiments powered by NixOS
 
-![sodabox tui](./docs/assets/tui.gif)
+![minnixsoda tui](./docs/assets/tui.gif)
 
 - run multiple VMs on a single host
 - fully filtered traffic egress using policies and profiles
@@ -17,11 +17,11 @@ microVMs for agents, analyses and experiments powered by NixOS
 
 ## Threat model
 
-sodabox is created for coding agents but can be used to execute arbitrary untrusted applications.
+minnixsoda is created for coding agents but can be used to execute arbitrary untrusted applications.
 
 Its threat model assumes that the whole guest system is untrusted and thus all network access
 must be fully controlled by policies.
-A sodabox VM has its own data disks. Data is copied into these disks and from them intentionally
+A minnixsoda VM has its own data disks. Data is copied into these disks and from them intentionally
 as the VM itself is regarded untrusted. That way, a VM cannot, by accident, delete the content
 of a folder that has been mounted using e.g. virtiofs.
 
@@ -41,19 +41,19 @@ the host.
 ### With lon (or npins, or similar)
 
 ```
-lon add github solideva/sodabox
+lon add github solideva/minnixsoda
 ```
 
 ```nix
 { pkgs, ... }:
 let
-  sodabox = pkgs.callPackage "${sources.sodabox}/nix/package.nix" {};
+  minnixsoda = pkgs.callPackage "${sources.minnixsoda}/nix/package.nix" {};
 in
 {
   imports = [
-    "${sources.sodabox}/nix/nixos-module.nix"
+    "${sources.minnixsoda}/nix/nixos-module.nix"
   ]
-  environment.systemPackages = [ sodabox ];
+  environment.systemPackages = [ minnixsoda ];
 }
 ```
 
@@ -62,10 +62,10 @@ in
 ```nix
 {
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
-  inputs.sodabox.url = "github:solideva/sodabox";
+  inputs.minnixsoda.url = "github:solideva/minnixsoda";
 
   outputs =
-    { nixpkgs, sodabox, ... }:
+    { nixpkgs, minnixsoda, ... }:
     {
       nixosConfigurations.myhost = nixpkgs.lib.nixosSystem {
         modules = [
@@ -73,10 +73,10 @@ in
             { pkgs, ... }:
             {
               modules = [
-                sodabox.nixosModules.default
+                minnixsoda.nixosModules.default
               ]
-              nixpkgs.overlays = [ sodabox.overlays.default ];
-              environment.systemPackages = [ pkgs.sodabox ];
+              nixpkgs.overlays = [ minnixsoda.overlays.default ];
+              environment.systemPackages = [ pkgs.minnixsoda ];
             }
           )
         ];
@@ -88,7 +88,7 @@ in
 
 ## Architecture
 
-The architecture of sodabox tries to keep the trusted computing base (TCB) as minimal as possible.
+The architecture of minnixsoda tries to keep the trusted computing base (TCB) as minimal as possible.
 Instead of trying to lock in applications using namespaces, seccomp, landlocks etc. it creates
 a dedicated virtual machine around the Kernel-based Virtual Machine (KVM) using [Cloud Hypervisor](https://www.cloudhypervisor.org/).
 Cloud Hypervisor has been chosen as it is written in the Rust language. It only has a limited amount
@@ -96,10 +96,10 @@ of device options, does not support emulation and in general does not have much 
 For networking, each VM gets its own [passt](https://passt.top/passt/about/) instance.
 The hypervisor together with the passt instance is executed in a dedicated user networking namespace
 from which traffic is routed out using `TPROXY` nftables commands to a final proxy (again, per VM)
-running in the host. This combination makes sodabox a 100% user-space solution without needing
+running in the host. This combination makes minnixsoda a 100% user-space solution without needing
 to modify the host (no tun/tap interfaces, `CAP_NET_ADMIN`, custom firewall chains)!
 
-![sodabox architecture](./docs/assets/architecture.png)
+![minnixsoda architecture](./docs/assets/architecture.png)
 
 ## Getting Started
 
@@ -125,10 +125,10 @@ soda preflight — host prerequisites
 
 Vms can be defined in the host configuration using the nixos module.
 If you are on a system where you can use nixos modules (like NixOS or nix-darwin),
-this is the recommended way to configure sodabox VMs.
+this is the recommended way to configure minnixsoda VMs.
 
 ```
-  sodabox = {
+  minnixsoda = {
     # see nix/nixos-module.nix for all available options
     vms = {
       # A vm configured with some basic tools
@@ -173,7 +173,7 @@ this is the recommended way to configure sodabox VMs.
         };
 
         # give the vm access to the llm gateway, which is how
-        # sodabox proxies requests to llm providers
+        # minnixsoda proxies requests to llm providers
         # and keeps secrets out of the vm
         gateway = {
           enable = true;
@@ -230,11 +230,11 @@ starting VM 'examplevm' in the background…
 VM 'testvm' is up (supervisor pid 144803, 16s).
   ssh:  soda ssh examplevm
   stop: soda stop examplevm
-  log:  /run/user/1000/sodabox/examplevm/supervisor.log
+  log:  /run/user/1000/minnixsoda/examplevm/supervisor.log
 ```
 An instance of a declared vm is owned by the user that started it.
 The guest disks and other runtime files are stored
-in the users `~/.local/share/sodabox`
+in the users `~/.local/share/minnixsoda`
 
 Access it via ssh
 ```
@@ -247,18 +247,18 @@ Start the TUI in another terminal to view network egress and inference usage
 ❱ soda tui examplevm
 ```
 
-![sodabox](./docs/assets/tui_empty.png)
+![minnixsoda](./docs/assets/tui_empty.png)
 
 Inside the VM you can now query the inference API:
 
 ```
-$ curl http://inference.sodabox.internal/v1/models
-{"data":[{"created":0,"id":"default","object":"model","owned_by":"sodabox"}],"object":"list"}
+$ curl http://inference.minnixsoda.internal/v1/models
+{"data":[{"created":0,"id":"default","object":"model","owned_by":"minnixsoda"}],"object":"list"}
 ```
 Query it
 
 ```
-curl http://inference.sodabox.internal/v1/chat/completions \
+curl http://inference.minnixsoda.internal/v1/chat/completions \
   -H "Content-Type: application/json" \
   -d '{
     "model": "default",
@@ -267,7 +267,7 @@ curl http://inference.sodabox.internal/v1/chat/completions \
   }'
 ```
 
-You now have a functional sodabox vm!
+You now have a functional minnixsoda vm!
 
 ## Additional Usage
 
@@ -279,9 +279,9 @@ For pi, the config looks like this
 {
   "providers": {
     "mistral": {
-      "baseUrl": "http://inference.sodabox.internal",
+      "baseUrl": "http://inference.minnixsoda.internal",
       "api": "openai",
-      "apiKey": "sodabox"
+      "apiKey": "minnixsoda"
     }
   }
 }
@@ -293,9 +293,9 @@ or like this
 {
   "providers": {
     "localhost": {
-      "baseUrl": "http://inference.sodabox.internal/v1",
+      "baseUrl": "http://inference.minnixsoda.internal/v1",
       "api": "openai-completions",
-      "apiKey": "sodabox",
+      "apiKey": "minnixsoda",
       "models": [
         {
           "id": "qwen3.8:27b",
@@ -388,33 +388,33 @@ $ soda rm examplevm
 ```
 
 removing a declared vm will wipe the disks, and runtime config from
-the users `~/.local/share/sodabox`
+the users `~/.local/share/minnixsoda`
 
 ## Manual VM configuration aka "user" VMs
 
-Using sodabox this way is discouraged. Please use the nixos module instead if possible.
+Using minnixsoda this way is discouraged. Please use the nixos module instead if possible.
 
 First we create the VM
 
 ```
 $ soda create --disk 8G --cpus 12 --mem 4G --persist home examplevm
-using existing guest input at /home/max/.config/sodabox/shared
-wrote /home/max/.config/sodabox/guests/examplevm/configuration.nix (imports the shared guest input)
-guest for 'examplevm' -> /home/max/.config/sodabox/guests/examplevm
-wrote /home/max/.local/share/sodabox/examplevm/meta.toml (ssh port 3530)
-wrote /home/max/.local/share/sodabox/examplevm/policy.toml (deny-by-default)
-provisioned /home/max/.local/share/sodabox/examplevm/home.img (1G, sparse)
+using existing guest input at /home/max/.config/minnixsoda/shared
+wrote /home/max/.config/minnixsoda/guests/examplevm/configuration.nix (imports the shared guest input)
+guest for 'examplevm' -> /home/max/.config/minnixsoda/guests/examplevm
+wrote /home/max/.local/share/minnixsoda/examplevm/meta.toml (ssh port 3530)
+wrote /home/max/.local/share/minnixsoda/examplevm/policy.toml (deny-by-default)
+provisioned /home/max/.local/share/minnixsoda/examplevm/home.img (1G, sparse)
 created VM 'examplevm' (12 vCPU, 4G RAM, 8G scratch data + 1G kept home disk; persist = home).
 ```
 
 You will find the guest NixOS config here:
 
 ```
-~/.config/sodabox/guests/examplevm/configuration.nix
+~/.config/minnixsoda/guests/examplevm/configuration.nix
 ```
 
 Use it to add packages and enable services for this VM only. For global settings,
-edit `~/.config/sodabox/shared/configuration.nix`. Have a look at this file
+edit `~/.config/minnixsoda/shared/configuration.nix`. Have a look at this file
 if you want to use agents that ship with [llm-agents.nix](https://github.com/numtide/llm-agents.nix).
 
 The resource limits of the VM can be found in its `meta.toml`. Should you want to
@@ -430,12 +430,12 @@ when stopped. They will only take more storage while running.
 
 ### Updating "user" VMs
 
-When creating a `sodabox` VM for the first time, it will copy the current `npins`
+When creating a `minnixsoda` VM for the first time, it will copy the current `npins`
 sources. After that you will need to update these yourself. This also allows you
 to create completely custom NixOS guests instead of needing to live with opinionated
 vendor settings.
 
-In `~/.config/sodabox/shared` run
+In `~/.config/minnixsoda/shared` run
 
 ```
 $ npins update nixpkgs
@@ -446,7 +446,7 @@ Check out [npins](https://github.com/andir/npins) for more options.
 ### Inference gateway
 
 Define a provider once per host, in
-`$XDG_CONFIG_HOME/sodabox/providers/<name>.toml`. It names where the key comes
+`$XDG_CONFIG_HOME/minnixsoda/providers/<name>.toml`. It names where the key comes
 from, never the key itself:
 
 ```toml
@@ -474,13 +474,13 @@ $ soda quota show --vm examplevm
 Inside the VM you can now query the inference API:
 
 ```
-$ curl http://inference.sodabox.internal/v1/models
-{"data":[{"created":0,"id":"zai-glm-5-3","object":"model","owned_by":"sodabox"}],"object":"list"}
+$ curl http://inference.minnixsoda.internal/v1/models
+{"data":[{"created":0,"id":"zai-glm-5-3","object":"model","owned_by":"minnixsoda"}],"object":"list"}
 ```
 Query it
 
 ```
-curl http://inference.sodabox.internal/v1/chat/completions \
+curl http://inference.minnixsoda.internal/v1/chat/completions \
   -H "Content-Type: application/json" \
   -d '{
     "model": "zai-glm-5-3",
@@ -492,7 +492,7 @@ curl http://inference.sodabox.internal/v1/chat/completions \
 ### Profile
 
 To reuse a setup, put it in a profile
-(`$XDG_CONFIG_HOME/sodabox/profiles/mistral-gw.toml`) and apply it with
+(`$XDG_CONFIG_HOME/minnixsoda/profiles/mistral-gw.toml`) and apply it with
 `soda create vm2 --profiles mistral-gw` or `soda profile add mistral-gw`:
 
 ```toml
@@ -517,8 +517,8 @@ initial_quota = 1000000
 In the guest, point clients at the gateway with any placeholder key:
 
 ```sh
-export OPENAI_BASE_URL=http://inference.sodabox.internal/v1 OPENAI_API_KEY=sodabox
-export OLLAMA_HOST=http://inference.sodabox.internal
+export OPENAI_BASE_URL=http://inference.minnixsoda.internal/v1 OPENAI_API_KEY=minnixsoda
+export OLLAMA_HOST=http://inference.minnixsoda.internal
 ```
 
 The guest sees only its aliases (`big` above) and can't reach other models.
@@ -540,7 +540,7 @@ COMPLETE=fish soda | source    # ~/.config/fish/config.fish
 
 ## Influences
 
-- https://github.com/mguentner/sodabox (what minnixsoda forked from! <3)
+- https://github.com/mguentner/minnixsoda (what minnixsoda forked from! <3)
 - https://github.com/finbarr/yolobox
 - https://github.com/illustris/cogbox
 - https://github.com/microvm-nix/microvm.nix

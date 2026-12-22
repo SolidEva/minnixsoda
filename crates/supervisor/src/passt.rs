@@ -11,7 +11,7 @@
 //! passt also terminates the guest's DNS. Per passt's model (`passt(1)`): `-D`
 //! tells the guest (via DHCP) which nameserver to use, `--dns-forward addr`
 //! intercepts guest queries sent to `addr`, and `--dns-host` is the real resolver
-//! those intercepted queries are redirected to. sodabox hands the guest
+//! those intercepted queries are redirected to. minnixsoda hands the guest
 //! `dns_forward` (`-D` + `--dns-forward`, both 10.0.2.3) and redirects to the
 //! in-netns filtering resolver via `--dns-host` (`dns_host`; ADR-0005).
 //! (Note: `-D` must be the *guest-facing* address, not the resolver — passt gives
@@ -31,11 +31,11 @@ use tokio::process::{Child, Command};
 
 /// Environment override for the passt binary (pinned on PATH by the
 /// packaging wrapper).
-const PASST_BIN_ENV: &str = "SODABOX_PASST";
+const PASST_BIN_ENV: &str = "MINNIXSODA_PASST";
 
 /// Static DNS search domain handed to every guest in place of the host's.
 /// `.internal` is reserved for private use, so it never resolves publicly.
-pub const GUEST_SEARCH_DOMAIN: &str = "sodabox.internal";
+pub const GUEST_SEARCH_DOMAIN: &str = "minnixsoda.internal";
 
 fn passt_bin() -> OsString {
     std::env::var_os(PASST_BIN_ENV).unwrap_or_else(|| OsString::from("passt"))
@@ -43,7 +43,7 @@ fn passt_bin() -> OsString {
 
 /// Configuration for one passt instance. Addresses default to passt's usual
 /// 10.0.2.0/24 slirp-style layout; all of them are private to the per-VM netns
-/// and fully under sodabox's control.
+/// and fully under minnixsoda's control.
 #[derive(Debug, Clone)]
 pub struct PasstConfig {
     /// `--vhost-user --socket`: the unix socket cloud-hypervisor connects to.
@@ -118,7 +118,7 @@ impl PasstConfig {
     /// Wire the guest's DNS to the in-netns filtering resolver
     /// (ADR-0005): the guest is handed `dns_forward` as its resolver, passt
     /// intercepts those queries and redirects them (`--dns-host`) to `resolver_ip`,
-    /// where the DNS front-end (`sodabox_dns::frontend::DnsFrontend`) listens on 53.
+    /// where the DNS front-end (`minnixsoda_dns::frontend::DnsFrontend`) listens on 53.
     ///
     /// The caller must also add `resolver_ip` to the nft `direct_daddrs` bypass
     /// ([`crate::nft::EgressRules`]) so passt's forward to the resolver is not
@@ -255,7 +255,7 @@ mod tests {
         // address), but with no resolver wired there is no `--dns-host` and no mac.
         assert_eq!(value_after(&a, "-D"), "10.0.2.3");
         // The host's search domains are never forwarded: a static one is pinned.
-        assert_eq!(value_after(&a, "-S"), "sodabox.internal");
+        assert_eq!(value_after(&a, "-S"), "minnixsoda.internal");
         assert!(!a.contains(&"--dns-host".to_string()));
         assert!(!a.contains(&"-M".to_string()));
     }

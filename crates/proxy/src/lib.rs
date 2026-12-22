@@ -8,7 +8,7 @@
 //! `udp` (transparent UDP + forged-source reply relay), `policy` (allowlist
 //! eval and allow-path/events), and `events`. Fail-closed
 //! is enforced by the supervisor supervising these `serve()` loops. The
-//! supervisor composes the pieces (`sodabox_supervisor::supervise`); there is no
+//! supervisor composes the pieces (`minnixsoda_supervisor::supervise`); there is no
 //! monolithic entry point in this crate.
 
 pub mod events;

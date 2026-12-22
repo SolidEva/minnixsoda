@@ -1,6 +1,6 @@
 //! Tool-owned SSH identity (ADR-0011).
 //!
-//! sodabox owns a single ed25519 keypair whose *public* half is injected into
+//! minnixsoda owns a single ed25519 keypair whose *public* half is injected into
 //! every guest's `authorized_keys` at launch, so `soda ssh` and sync work out
 //! of the box. The private half lives only on the host (mode 0600) and is never
 //! mounted into a VM. Key material is generated on demand with the system
@@ -15,34 +15,34 @@ use crate::paths;
 
 /// Environment override for the `ssh-keygen` binary (pinned on PATH by the
 /// packaging wrapper, ADR-0010). Defaults to `ssh-keygen`.
-const SSH_KEYGEN_ENV: &str = "SODABOX_SSH_KEYGEN";
+const SSH_KEYGEN_ENV: &str = "MINNIXSODA_SSH_KEYGEN";
 /// Environment override for the `ssh` binary (pinned on PATH by the packaging
 /// wrapper, ADR-0010). Defaults to `ssh`.
-const SSH_ENV: &str = "SODABOX_SSH";
+const SSH_ENV: &str = "MINNIXSODA_SSH";
 
 fn ssh_keygen_bin() -> OsString {
     std::env::var_os(SSH_KEYGEN_ENV).unwrap_or_else(|| "ssh-keygen".into())
 }
 
-/// The `ssh` binary to drive (`$SODABOX_SSH` or `ssh`).
+/// The `ssh` binary to drive (`$MINNIXSODA_SSH` or `ssh`).
 pub fn ssh_bin() -> OsString {
     std::env::var_os(SSH_ENV).unwrap_or_else(|| "ssh".into())
 }
 
 /// Environment override for the `scp` binary (pinned on PATH by the packaging
 /// wrapper, ADR-0010). Defaults to `scp`.
-const SCP_ENV: &str = "SODABOX_SCP";
+const SCP_ENV: &str = "MINNIXSODA_SCP";
 
-/// The `scp` binary to drive (`$SODABOX_SCP` or `scp`).
+/// The `scp` binary to drive (`$MINNIXSODA_SCP` or `scp`).
 pub fn scp_bin() -> OsString {
     std::env::var_os(SCP_ENV).unwrap_or_else(|| "scp".into())
 }
 
 /// Environment override for the `rsync` binary (pinned on PATH by the packaging
 /// wrapper, ADR-0010). Defaults to `rsync`.
-const RSYNC_ENV: &str = "SODABOX_RSYNC";
+const RSYNC_ENV: &str = "MINNIXSODA_RSYNC";
 
-/// The `rsync` binary to drive (`$SODABOX_RSYNC` or `rsync`).
+/// The `rsync` binary to drive (`$MINNIXSODA_RSYNC` or `rsync`).
 pub fn rsync_bin() -> OsString {
     std::env::var_os(RSYNC_ENV).unwrap_or_else(|| "rsync".into())
 }
@@ -50,8 +50,8 @@ pub fn rsync_bin() -> OsString {
 /// The value for rsync's `-e` (remote-shell) flag: the `ssh` binary plus the
 /// shared hardened options (ADR-0011), so sync authenticates exactly like
 /// `soda ssh`. rsync word-splits `-e` on whitespace without shell quoting, so
-/// this relies on the tool key path (under `$XDG_DATA_HOME/sodabox`) containing
-/// no spaces — which sodabox controls.
+/// this relies on the tool key path (under `$XDG_DATA_HOME/minnixsoda`) containing
+/// no spaces — which minnixsoda controls.
 pub fn ssh_rsh_command(vm: &str) -> String {
     let mut parts = vec![ssh_bin().to_string_lossy().into_owned()];
     parts.extend(
@@ -66,7 +66,7 @@ pub fn ssh_rsh_command(vm: &str) -> String {
 /// keyed by the VM rather than by the host:port of its forward (which is stable
 /// per VM, but can still be reassigned if an outside process holds it).
 pub fn host_key_alias(vm: &str) -> String {
-    format!("sodabox-{vm}")
+    format!("minnixsoda-{vm}")
 }
 
 /// Per-VM pinned known_hosts file (`<data-dir>/<vm>/known_hosts`); ssh records
@@ -92,7 +92,7 @@ pub fn known_hosts_path(vm: &str) -> PathBuf {
 /// refused. `HostKeyAlias` keys the entry by the VM name so the forward's
 /// host:port can't defeat the pin, and `GlobalKnownHostsFile=/dev/null`
 /// ignores the system file. This relies on the guest persisting its host key on
-/// its home disk (`/persistent/home/sodabox`, nix/guest/base.nix); without that
+/// its home disk (`/persistent/home/minnixsoda`, nix/guest/base.nix); without that
 /// the key would change every boot and be refused. A `persist = "none"` VM has no
 /// such disk, so its key is host-held and pre-pinned ([`pinned_guest_host_key`]).
 pub fn hardened_ssh_opts(vm: &str) -> Vec<OsString> {
@@ -178,7 +178,7 @@ impl SshEndpoint {
         })
     }
 
-    /// Parse a `host:port` line (IPv4/hostname; sodabox only ever writes
+    /// Parse a `host:port` line (IPv4/hostname; minnixsoda only ever writes
     /// `127.0.0.1:<port>`).
     fn parse(s: &str) -> Option<SshEndpoint> {
         let (host, port) = s.rsplit_once(':')?;
@@ -192,10 +192,10 @@ impl SshEndpoint {
     }
 }
 
-/// Path of the tool-owned private key: `$XDG_DATA_HOME/sodabox/sodabox_ed25519`.
+/// Path of the tool-owned private key: `$XDG_DATA_HOME/minnixsoda/minnixsoda_ed25519`.
 /// Reused across every instance; the public key is the same path plus `.pub`.
 pub fn tool_key_path() -> PathBuf {
-    paths::data_root().join("sodabox_ed25519")
+    paths::data_root().join("minnixsoda_ed25519")
 }
 
 fn pubkey_path(priv_path: &Path) -> PathBuf {
@@ -213,7 +213,7 @@ pub fn ensure_tool_key() -> io::Result<String> {
 
 /// [`ensure_tool_key`] against an explicit private-key path (hermetic; tests).
 fn ensure_tool_key_at(priv_path: &Path) -> io::Result<String> {
-    ensure_ed25519_key_at(priv_path, "sodabox")
+    ensure_ed25519_key_at(priv_path, "minnixsoda")
 }
 
 /// Host-held sshd host key of VM `vm` (`<data-dir>/<vm>/ssh_host_ed25519_key`),
@@ -316,7 +316,7 @@ mod tests {
 
     fn scratch(name: &str) -> PathBuf {
         let mut p = std::env::temp_dir();
-        p.push(format!("sodabox-ssh-test-{}-{}", std::process::id(), name));
+        p.push(format!("minnixsoda-ssh-test-{}-{}", std::process::id(), name));
         let _ = std::fs::remove_dir_all(&p);
         p
     }
@@ -330,7 +330,7 @@ mod tests {
         }
         let dir = scratch("keygen");
         std::fs::create_dir_all(&dir).unwrap();
-        let key = dir.join("sodabox_ed25519");
+        let key = dir.join("minnixsoda_ed25519");
 
         let pub1 = ensure_tool_key_at(&key).unwrap();
         assert!(
@@ -357,8 +357,8 @@ mod tests {
     #[test]
     fn known_hosts_line_pins_key_under_the_alias() {
         assert_eq!(
-            known_hosts_line("sodabox-web", "ssh-ed25519 AAAAC3Nz sodabox-web\n").as_deref(),
-            Some("sodabox-web ssh-ed25519 AAAAC3Nz\n")
+            known_hosts_line("minnixsoda-web", "ssh-ed25519 AAAAC3Nz minnixsoda-web\n").as_deref(),
+            Some("minnixsoda-web ssh-ed25519 AAAAC3Nz\n")
         );
         assert_eq!(known_hosts_line("a", "ssh-ed25519"), None);
     }
@@ -376,7 +376,7 @@ mod tests {
         // TOFU host-key pinning: accept-new into a per-VM known_hosts, keyed by
         // the VM alias so the forward's port can't defeat it.
         assert!(opts.iter().any(|o| o == "StrictHostKeyChecking=accept-new"));
-        assert!(opts.iter().any(|o| o == "HostKeyAlias=sodabox-web"));
+        assert!(opts.iter().any(|o| o == "HostKeyAlias=minnixsoda-web"));
         assert!(opts
             .iter()
             .any(|o| o == &format!("UserKnownHostsFile={}", known_hosts_path("web").display())));

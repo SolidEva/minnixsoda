@@ -24,7 +24,7 @@ use tokio::fs::{File, OpenOptions};
 use tokio::io::AsyncWriteExt;
 use tokio::sync::broadcast;
 
-use sodabox_common::event::{now_ts, Event};
+use minnixsoda_common::event::{now_ts, Event};
 
 /// Rotate `events.log` to `events.log.1` once it grows past this at open time.
 /// Two files ⇒ at most ~2× this on disk.
@@ -38,10 +38,10 @@ pub async fn run(path: PathBuf, events: broadcast::Receiver<Event>) {
     match open_rotating(&path).await {
         Ok(file) => {
             if let Err(e) = write_loop(file, events).await {
-                eprintln!("sodabox event log ({}): {e}", path.display());
+                eprintln!("minnixsoda event log ({}): {e}", path.display());
             }
         }
-        Err(e) => eprintln!("sodabox event log ({}): open failed: {e}", path.display()),
+        Err(e) => eprintln!("minnixsoda event log ({}): open failed: {e}", path.display()),
     }
 }
 
@@ -69,7 +69,7 @@ async fn open_rotating(path: &Path) -> std::io::Result<File> {
 }
 
 /// `<path>.1` — the rotated-out predecessor (mirrors
-/// [`sodabox_common::paths::event_log_prev_path`], but derived from `path` so the
+/// [`minnixsoda_common::paths::event_log_prev_path`], but derived from `path` so the
 /// rotation is self-contained and unit-testable).
 fn prev_path(path: &Path) -> PathBuf {
     let mut name = path.file_name().unwrap_or_default().to_os_string();
@@ -106,10 +106,10 @@ async fn write_record(file: &mut File, event: &Event) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sodabox_common::event::Verdict;
+    use minnixsoda_common::event::Verdict;
 
     fn tmp_dir(tag: &str) -> PathBuf {
-        std::env::temp_dir().join(format!("sodabox-eventlog-{}-{tag}", std::process::id()))
+        std::env::temp_dir().join(format!("minnixsoda-eventlog-{}-{tag}", std::process::id()))
     }
 
     #[test]

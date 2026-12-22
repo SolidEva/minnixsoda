@@ -1,4 +1,4 @@
-# sodabox-owned guest build function (ADR-0012). This defines *how* a guest is
+# minnixsoda-owned guest build function (ADR-0012). This defines *how* a guest is
 # built; the user supplies only the inputs (a guest dir with `configuration.nix`
 # plus a pinned nixpkgs). The Rust CLI invokes this with an impure
 # `nix-build`, passing the guest dir.
@@ -39,7 +39,7 @@ let
 
   configuration = guestDir + "/configuration.nix";
 
-  # sodabox owns the base module (the non-negotiable "how"); the user's
+  # minnixsoda owns the base module (the non-negotiable "how"); the user's
   # configuration.nix is layered on top.
   eval = import (nixpkgsPath + "/nixos/lib/eval-config.nix") {
     inherit system;
@@ -57,7 +57,7 @@ let
   initrd = cfg.system.build.initialRamdisk;
 
   # Read-only /nix/store image of the guest's closure (spike 0004). Built by a
-  # sodabox-owned derivation so it is reproducible and cached.
+  # minnixsoda-owned derivation so it is reproducible and cached.
   store = pkgs.callPackage ./erofs-store.nix { inherit toplevel; };
 in
 {

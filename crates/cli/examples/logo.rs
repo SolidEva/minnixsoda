@@ -8,7 +8,7 @@
 //! image isn't.
 //!
 //! ```text
-//! cargo run -p sodabox-cli --example logo
+//! cargo run -p minnixsoda-cli --example logo
 //! ```
 
 use std::io::{IsTerminal, Read, Write};
@@ -34,7 +34,7 @@ fn logo_cols(rows: u16) -> u16 {
 
 fn main() {
     if !std::io::stdin().is_terminal() {
-        eprintln!("run me in a terminal: cargo run -p sodabox-cli --example logo");
+        eprintln!("run me in a terminal: cargo run -p minnixsoda-cli --example logo");
         return;
     }
     if enable_raw_mode().is_err() {
@@ -110,7 +110,7 @@ fn main() {
     // 3. Report the bisect.
     let mut out = std::io::stdout();
     let _ = write!(out, "\x1b[2J"); // clear
-    label(1, "sodabox logo debug — graphics protocol detected");
+    label(1, "minnixsoda logo debug — graphics protocol detected");
     label(2, &format!("probe reply: {}", show(&reply)));
     label(
         3,

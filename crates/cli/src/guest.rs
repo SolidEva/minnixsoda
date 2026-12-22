@@ -1,15 +1,15 @@
 //! Materializing the user-owned guest input (ADR-0012).
 //!
-//! sodabox ships a default guest input (`configuration.nix` + npins-pinned
+//! minnixsoda ships a default guest input (`configuration.nix` + npins-pinned
 //! `nixpkgs`) embedded in the binary and writes it into the config dir on first
-//! `create`, if absent. The user then owns and edits it — sodabox never
+//! `create`, if absent. The user then owns and edits it — minnixsoda never
 //! clobbers it, and `npins update` in that dir bumps `nixpkgs`.
 
 use std::fs;
 use std::io;
 use std::path::PathBuf;
 
-use sodabox_common::paths;
+use minnixsoda_common::paths;
 
 // The shipped default, embedded from the repo's `guest-default/`.
 const DEFAULT_CONFIGURATION: &str = include_str!(concat!(
@@ -52,14 +52,14 @@ const VM_CONFIGURATION: &str = include_str!(concat!(
 ));
 
 /// base.nix's built-in hostname, which `--hostname static` keeps.
-pub const STATIC_HOSTNAME: &str = "sodabox-guest";
+pub const STATIC_HOSTNAME: &str = "minnixsoda-guest";
 
 /// How `create` picks the guest hostname written into the per-VM layer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub enum HostnameMode {
     /// The VM name, lowercased with anything outside `[a-z0-9-]` mapped to `-`.
     Name,
-    /// Always `sodabox-guest`, the same in every VM.
+    /// Always `minnixsoda-guest`, the same in every VM.
     Static,
     /// `s` plus 8 random `[a-z0-9]` characters, fixed once at create.
     Random,

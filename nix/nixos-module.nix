@@ -1,8 +1,8 @@
-# sodabox NixOS host module: declare VMs in the host configuration
+# minnixsoda NixOS host module: declare VMs in the host configuration
 # and render them as read-only definitions the unchanged rootless CLI boots.
 #
-# The module renders files under /etc/sodabox/vms/<name>/ as environment.etc symlinks into
-# the store. The CLI consumes (`SODABOX_SYSTEM_DIR`, default /etc/sodabox)
+# The module renders files under /etc/minnixsoda/vms/<name>/ as environment.etc symlinks into
+# the store. The CLI consumes (`MINNIXSODA_SYSTEM_DIR`, default /etc/minnixsoda)
 # materializes its mutable state in the running user's XDG dirs.
 {
   config,
@@ -12,7 +12,7 @@
 }:
 
 let
-  cfg = config.sodabox;
+  cfg = config.minnixsoda;
 
   ###### Validation — the same rules `soda create` applies (ADR-0022) ######
   #
@@ -29,7 +29,7 @@ let
     opt: s:
     let
       t = lib.strings.trim s;
-      err = msg: throw "sodabox.${opt}: ${msg}";
+      err = msg: throw "minnixsoda.${opt}: ${msg}";
       parts = builtins.match "^([0-9]+)(.*)$" t;
       numStr = if parts == null then "" else builtins.head parts;
       # Nix ints are 64-bit signed, so anything longer than 18 digits would
@@ -76,7 +76,7 @@ let
     opt: s:
     let
       t = lib.strings.trim s;
-      check = cond: msg: lib.throwIf cond "sodabox.${opt}: ${msg}";
+      check = cond: msg: lib.throwIf cond "minnixsoda.${opt}: ${msg}";
     in
     if builtins.match "^[0-9]+$" t != null then
       let
@@ -90,13 +90,13 @@ let
       check (mib == 0) "invalid memory '${s}': must be at least 1 MiB" mib;
 
   # `soda create` accepts any non-empty name; a *declared* one additionally
-  # becomes a directory under /etc/sodabox/vms/, so it must be a single path
+  # becomes a directory under /etc/minnixsoda/vms/, so it must be a single path
   # segment.
   assertValidName =
     name:
     lib.throwIf (name == "" || lib.hasInfix "/" name || name == "." || name == "..") (
-      "sodabox.vms: '${name}' is not a valid VM name: it must be a non-empty "
-      + "single path segment (it becomes /etc/sodabox/vms/${name}/)"
+      "minnixsoda.vms: '${name}' is not a valid VM name: it must be a non-empty "
+      + "single path segment (it becomes /etc/minnixsoda/vms/${name}/)"
     ) name;
 
   # `guest::hostname_from_name`, the default of `create --hostname name`:
@@ -123,19 +123,19 @@ let
         if m == null then "" else builtins.head m;
     in
     lib.throwIf (label == "") (
-      "sodabox.vms.${name}: the VM name does not make a valid guest hostname — "
+      "minnixsoda.vms.${name}: the VM name does not make a valid guest hostname — "
       + "use only [a-z0-9-] (the same rule as `soda create --hostname name`)"
     ) label;
 
   # `provider::validate_name` (crates/common/src/provider.rs) — the profile
-  # name rules: the name becomes a file under /etc/sodabox/providers/, so it
+  # name rules: the name becomes a file under /etc/minnixsoda/providers/, so it
   # must be a single path segment in that vocabulary.
   assertValidProviderName =
     name:
     lib.throwIf (builtins.match "^[a-z0-9][a-z0-9_-]*$" name == null || builtins.stringLength name > 64)
       (
-        "sodabox.providers: '${name}' is not a valid provider name: use lowercase "
-        + "letters, digits, '-' and '_' (it becomes /etc/sodabox/providers/${name}.toml)"
+        "minnixsoda.providers: '${name}' is not a valid provider name: use lowercase "
+        + "letters, digits, '-' and '_' (it becomes /etc/minnixsoda/providers/${name}.toml)"
       )
       name;
 
@@ -145,7 +145,7 @@ let
   validateProvider =
     name: p:
     let
-      err = msg: "sodabox.providers.${name}: ${msg}";
+      err = msg: "minnixsoda.providers.${name}: ${msg}";
       a = p.auth;
       # `Auth`'s rule: exactly one credential source, and it must be non-empty.
       exactlyOne =
@@ -181,7 +181,7 @@ let
   validateDomain =
     opt: name:
     let
-      err = msg: "sodabox.${opt}: ${msg}";
+      err = msg: "minnixsoda.${opt}: ${msg}";
       n = if lib.hasPrefix "*." name then lib.removePrefix "*." name else name;
     in
     lib.throwIf (builtins.match ".*[[:cntrl:]].*" name != null)
@@ -259,7 +259,7 @@ let
   validateCidr =
     opt: cidr:
     let
-      err = msg: "sodabox.${opt}: ${msg}";
+      err = msg: "minnixsoda.${opt}: ${msg}";
       parts = lib.splitString "/" cidr;
       addr = builtins.head parts;
       prefixText = if builtins.length parts == 2 then builtins.elemAt parts 1 else null;
@@ -275,7 +275,7 @@ let
       )
     );
 
-  # `policy::SERVICES` (crates/common/src/policy.rs): the services sodabox
+  # `policy::SERVICES` (crates/common/src/policy.rs): the services minnixsoda
   # itself offers the guest. A `service` rule may only name one of these.
   services = [ "inference" ];
 
@@ -316,7 +316,7 @@ let
   validatePorts =
     opt: ports:
     let
-      err = msg: "sodabox.${opt}: ${msg}";
+      err = msg: "minnixsoda.${opt}: ${msg}";
       checkPart =
         part:
         let
@@ -346,7 +346,7 @@ let
         "tcp"
         "udp"
       ]
-    ) ("sodabox.${opt}: unknown proto '${lib.toLower proto}'") proto;
+    ) ("minnixsoda.${opt}: unknown proto '${lib.toLower proto}'") proto;
 
   # One `[[rules]]` entry: the kind picks which fields the variant carries,
   # so a field the kind does not take is rejected — serde would drop it
@@ -355,7 +355,7 @@ let
   validateRule =
     opt: rule:
     let
-      err = msg: "sodabox.${opt}: ${msg}";
+      err = msg: "minnixsoda.${opt}: ${msg}";
       # serde's shape per kind: which fields the variant takes.
       takes =
         {
@@ -429,7 +429,7 @@ let
   validateBlocklistEntry =
     opt: entry:
     let
-      err = msg: "sodabox.${opt}: ${msg}";
+      err = msg: "minnixsoda.${opt}: ${msg}";
       takes =
         {
           ip = {
@@ -567,9 +567,9 @@ let
           + "}"
       )
     else if lib.isFunction v then
-      throw "sodabox.vms: extraConfig values must be plain data — a function cannot be rendered into the guest's configuration.nix (ADR-0022)"
+      throw "minnixsoda.vms: extraConfig values must be plain data — a function cannot be rendered into the guest's configuration.nix (ADR-0022)"
     else
-      throw "sodabox.vms: cannot render a value of type ${builtins.typeOf v} into the guest's configuration.nix";
+      throw "minnixsoda.vms: cannot render a value of type ${builtins.typeOf v} into the guest's configuration.nix";
 
   # A config attrset as `a.b.c = value;` lines — the shape of hand-written
   # NixOS configuration and of the ADR's `extraConfig` example. Attrsets
@@ -613,7 +613,7 @@ let
   # (ADR-0022). The module owns two keys — the hostname (from the VM name)
   # and the package list (the `packages` option) — so extraConfig cannot
   # clobber either: it would be silent drift, and both have a dedicated
-  # option. The sodabox base module (the non-negotiable how: kernel, store
+  # option. The minnixsoda base module (the non-negotiable how: kernel, store
   # share, ssh bring-up) is layered under this file by mkGuest.nix —
   # deliberately no options for it.
   renderGuestConfig =
@@ -626,24 +626,24 @@ let
       guestConfig =
         lib.throwIf (vm.extraConfig ? networking.hostName)
           (
-            "sodabox.vms.${name}: extraConfig cannot set networking.hostName — "
+            "minnixsoda.vms.${name}: extraConfig cannot set networking.hostName — "
             + "the guest hostname comes from the VM name (ADR-0022)"
           )
           (
             lib.throwIf (vm.extraConfig ? environment.systemPackages)
               (
-                "sodabox.vms.${name}: extraConfig cannot set environment.systemPackages — "
+                "minnixsoda.vms.${name}: extraConfig cannot set environment.systemPackages — "
                 + "use the packages option"
               )
               (
                 lib.throwIf (vm.extraConfig ? networking && !lib.isAttrs vm.extraConfig.networking)
                   (
-                    "sodabox.vms.${name}: extraConfig sets 'networking' to a non-attrset, "
+                    "minnixsoda.vms.${name}: extraConfig sets 'networking' to a non-attrset, "
                     + "which would clobber the generated hostname"
                   )
                   (
                     lib.throwIf (vm.extraConfig ? environment && !lib.isAttrs vm.extraConfig.environment) (
-                      "sodabox.vms.${name}: extraConfig sets 'environment' to a non-attrset, "
+                      "minnixsoda.vms.${name}: extraConfig sets 'environment' to a non-attrset, "
                       + "which would clobber the generated package list"
                     ) (lib.recursiveUpdate owned vm.extraConfig)
                   )
@@ -651,17 +651,17 @@ let
           );
     in
     ''
-      # Generated by the sodabox NixOS module (ADR-0022) from
-      # sodabox.vms.${name} — the host configuration is authoritative for
+      # Generated by the minnixsoda NixOS module (ADR-0022) from
+      # minnixsoda.vms.${name} — the host configuration is authoritative for
       # what runs inside this guest; edits are overwritten at the next
-      # `nixos-rebuild switch`. The sodabox base module (kernel, store
+      # `nixos-rebuild switch`. The minnixsoda base module (kernel, store
       # share, ssh bring-up) is layered under this file by mkGuest.nix.
       { ... }:
       ${renderConfig guestConfig}
     '';
 
-  # One declared VM → its three files under /etc/sodabox/vms/<name>/.
-  # environment.etc's default symlink mode is the point: /etc/sodabox is a
+  # One declared VM → its three files under /etc/minnixsoda/vms/<name>/.
+  # environment.etc's default symlink mode is the point: /etc/minnixsoda is a
   # tree of symlinks into the store, so a definition is read-only by
   # construction and a switch swaps it atomically.
   renderVm =
@@ -675,18 +675,18 @@ let
         if lib.isAttrs vm.nixpkgs && vm.nixpkgs ? outPath then vm.nixpkgs.outPath else toString vm.nixpkgs;
     in
     {
-      "sodabox/vms/${name}/definition.toml".source = pkgs.writeText "sodabox-definition-${name}.toml" (
+      "minnixsoda/vms/${name}/definition.toml".source = pkgs.writeText "minnixsoda-definition-${name}.toml" (
         renderDefinition name vm
       );
-      "sodabox/vms/${name}/policy.toml".source = pkgs.writeText "sodabox-policy-${name}.toml" (
+      "minnixsoda/vms/${name}/policy.toml".source = pkgs.writeText "minnixsoda-policy-${name}.toml" (
         renderPolicy name vm providerNames
       );
-      "sodabox/vms/${name}/guest/configuration.nix".source =
-        pkgs.writeText "sodabox-guest-config-${name}.nix" (renderGuestConfig name vm);
-      "sodabox/vms/${name}/guest/nixpkgs".source = pin;
+      "minnixsoda/vms/${name}/guest/configuration.nix".source =
+        pkgs.writeText "minnixsoda-guest-config-${name}.nix" (renderGuestConfig name vm);
+      "minnixsoda/vms/${name}/guest/nixpkgs".source = pin;
     };
 
-  # One declared provider → its file under /etc/sodabox/providers/. The same
+  # One declared provider → its file under /etc/minnixsoda/providers/. The same
   # symlink-into-store pattern as `renderVm`: read-only by construction,
   # GC-rooted by the host config, swapped atomically on `nixos-rebuild
   # switch` — and re-read by the gateway per request, so a switch reaches a
@@ -711,7 +711,7 @@ let
     in
     builtins.seq _name (
       builtins.seq _valid {
-        "sodabox/providers/${name}.toml".source = pkgs.writeText "sodabox-provider-${name}.toml" (
+        "minnixsoda/providers/${name}.toml".source = pkgs.writeText "minnixsoda-provider-${name}.toml" (
           lib.optionalString (p.description != null) (line "description" (tomlString p.description))
           + line "api" (tomlString p.api)
           + line "base_url" (tomlString p.baseUrl)
@@ -785,7 +785,7 @@ let
   renderGateway =
     opt: gateway:
     let
-      err = msg: throw "sodabox.${opt}: ${msg}";
+      err = msg: throw "minnixsoda.${opt}: ${msg}";
     in
     lib.throwIf (gateway.quota != "limited" && !gateway.enable)
       (err "quota = \"${gateway.quota}\" while enable is false — turn the gateway on or drop quota")
@@ -803,14 +803,14 @@ let
   # `VmPolicy::validate_models`, crates/common/src/policy.rs — messages
   # keep that file's wording), plus the two the module owns: the table
   # needs the gateway on, and every `provider` must be declared in
-  # sodabox.providers — a declared VM resolves providers from the host
+  # minnixsoda.providers — a declared VM resolves providers from the host
   # config only (ADR-0022), so a user-only name would fail every request.
   # `initial_quota` and `quota` mirror ModelAlias's skip_serializing_if:
   # only set values are written.
   renderModels =
     opt: gateway: providerNames:
     let
-      err = msg: throw "sodabox.${opt}: ${msg}";
+      err = msg: throw "minnixsoda.${opt}: ${msg}";
       # `validate_alias`: 1–128 bytes, no whitespace. POSIX ERE classes —
       # `builtins.match` is not ECMAScript, `\S` is a hard error there.
       # Exotic Unicode whitespace slips past [:space:] and still fails the
@@ -838,7 +838,7 @@ let
                       (err "model '${m.alias}': invalid upstream model name")
                       (
                         lib.throwIf (!builtins.elem m.provider providerNames)
-                          (err "model '${m.alias}': no provider '${m.provider}' declared — add sodabox.providers.${m.provider}; a declared VM resolves providers from the host config only")
+                          (err "model '${m.alias}': no provider '${m.provider}' declared — add minnixsoda.providers.${m.provider}; a declared VM resolves providers from the host config only")
                           (
                             lib.throwIf (m.quota == "limited")
                               (err "model '${m.alias}': quota = \"limited\" is the default — per-alias quota can only turn metering off; drop it or use \"unlimited\"")
@@ -920,8 +920,8 @@ let
     in
     builtins.seq (policyVersion body) (
       ''
-        # sodabox egress policy for a VM declared in the host config (ADR-0022),
-        # rendered from sodabox.vms.${name}.policy — deny-by-default (ADR-0006).
+        # minnixsoda egress policy for a VM declared in the host config (ADR-0022),
+        # rendered from minnixsoda.vms.${name}.policy — deny-by-default (ADR-0006).
         # Read-only: a symlink into the host's store. Runtime policy edits
         # are not available for declared VMs yet; `nixos-rebuild switch`
         # swaps this file, and `soda policy push --vm ${name}` applies it
@@ -1029,7 +1029,7 @@ let
           rule is not declared there (a declared one wins; no duplicate
           is rendered). `models` is the alias table —
           what `soda model add` writes for a user VM, with every
-          `provider` cross-checked against sodabox.providers. The
+          `provider` cross-checked against minnixsoda.providers. The
           runtime gateway/model verbs stay refused for a declared VM
           (see policy).
         '';
@@ -1050,7 +1050,7 @@ let
           `ip` permits a static address/CIDR; `domain` also permits the
           name's resolution and its resolved IPs; `resolve`
           permits the resolution alone; `service` grants access
-          to a service sodabox itself offers the guest (`inference`).
+          to a service minnixsoda itself offers the guest (`inference`).
         '';
       };
 
@@ -1215,7 +1215,7 @@ let
 
       provider = lib.mkOption {
         type = lib.types.str;
-        description = "A provider declared in sodabox.providers";
+        description = "A provider declared in minnixsoda.providers";
       };
 
       model = lib.mkOption {
@@ -1277,7 +1277,7 @@ let
         description = ''
           A command whose trimmed stdout is the credential, e.g.
           `[ "pass" "show" "llm/mistral" ]`.
-          Sodabox stores no secret itself.
+          minnixsoda stores no secret itself.
         '';
       };
 
@@ -1334,16 +1334,16 @@ let
   };
 in
 {
-  options.sodabox = {
+  options.minnixsoda = {
     vms = lib.mkOption {
       type = lib.types.attrsOf (lib.types.submodule vmOptions);
       default = { };
       description = ''
         VMs declared in the host configuration. Each renders a
-        read-only definition under /etc/sodabox/vms/<name>/
+        read-only definition under /etc/minnixsoda/vms/<name>/
         `soda ls` labels it `declared`,
         The first `soda start <name>` materializes its state in the
-        user's ~/.config/sodabox dirs. `nixos-rebuild switch` never
+        user's ~/.config/minnixsoda dirs. `nixos-rebuild switch` never
         does not restart a running VM.'';
     };
 
@@ -1353,9 +1353,9 @@ in
       description = ''
         Host-wide inference providers, declared in the host
         configuration and rendered read-only under
-        /etc/sodabox/providers/. A VM declared here (sodabox.vms)
+        /etc/minnixsoda/providers/. A VM declared here (minnixsoda.vms)
         resolves its model aliases' providers from here and not the providers
-        in the users ~/.config/sodabox/providers'';
+        in the users ~/.config/minnixsoda/providers'';
     };
   };
 

@@ -20,10 +20,10 @@ use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
-use sodabox_common::allowlist::{is_public_ip, EphemeralEntry, Proto, SharedAllowlist};
-use sodabox_common::event::{now_ts, DnsVerdict, Event, RefusalReason};
-use sodabox_common::policy::{Limits, VmPolicy};
-use sodabox_common::request::{refusal_reason, PendingRequests, RequestVerdict, REQUEST_TTL};
+use minnixsoda_common::allowlist::{is_public_ip, EphemeralEntry, Proto, SharedAllowlist};
+use minnixsoda_common::event::{now_ts, DnsVerdict, Event, RefusalReason};
+use minnixsoda_common::policy::{Limits, VmPolicy};
+use minnixsoda_common::request::{refusal_reason, PendingRequests, RequestVerdict, REQUEST_TTL};
 use tokio::net::UdpSocket;
 
 use crate::domain::{self, DomainAllowlist, DomainRule, SharedDomainAllowlist};
@@ -46,8 +46,8 @@ const UPSTREAM_TIMEOUT: Duration = Duration::from_secs(3);
 /// soon in the guest's cache too.
 const LOCAL_TTL: u32 = 30;
 
-/// Names of services sodabox itself offers the guest (ADR-0020), e.g.
-/// `inference.sodabox.internal`, mapped to their reserved addresses. The
+/// Names of services minnixsoda itself offers the guest (ADR-0020), e.g.
+/// `inference.minnixsoda.internal`, mapped to their reserved addresses. The
 /// resolver answers these itself, and only while they are in the map: the
 /// supervisor adds a name when the policy grants access and removes it when
 /// access is revoked, after which it is refused like any unlisted name.
@@ -317,7 +317,7 @@ impl QueryHandler for FilteringResolver {
         let name = query.question.name.to_ascii_lowercase();
         let qtype = query.question.qtype;
 
-        // sodabox's own services: answered here, never forwarded upstream.
+        // minnixsoda's own services: answered here, never forwarded upstream.
         let local = self
             .local
             .read()
@@ -454,8 +454,8 @@ impl QueryHandler for FilteringResolver {
 mod tests {
     use super::*;
     use crate::events::ChannelEvents;
-    use sodabox_common::allowlist::{shared, Allowlist};
-    use sodabox_common::policy::{DomainScope, Rule, VmPolicy};
+    use minnixsoda_common::allowlist::{shared, Allowlist};
+    use minnixsoda_common::policy::{DomainScope, Rule, VmPolicy};
 
     #[test]
     fn resolv_conf_parsing() {
@@ -520,7 +520,7 @@ mod tests {
             Proto::Tcp,
             Instant::now(),
         );
-        assert_eq!(decision, sodabox_common::allowlist::Decision::Deny);
+        assert_eq!(decision, minnixsoda_common::allowlist::Decision::Deny);
     }
 
     /// A non-public answer still reaches the guest, but opens nothing: connecting
@@ -638,7 +638,7 @@ mod tests {
     #[tokio::test]
     async fn local_names_are_answered_only_while_present() {
         let (r, _al) = resolver_with_domain("allowed.test");
-        let name = "inference.sodabox.internal";
+        let name = "inference.minnixsoda.internal";
         let ask =
             |qtype| wire::parse_query(&wire::build_query(0x22, name, qtype).unwrap()).unwrap();
         r.local_names()
@@ -693,7 +693,7 @@ mod tests {
         // ADR-0021: an unlisted name parks in the request table; a deny refuses
         // it exactly as if it had been refused immediately.
         let (r, _al) = resolver_with_domain("allowed.test");
-        let pending = sodabox_common::request::shared();
+        let pending = minnixsoda_common::request::shared();
         let r = r.with_pending(pending.clone());
         // The hold happens inside the query's future (ADR-0021), so the query
         // must run concurrently with the wait below.
@@ -724,13 +724,13 @@ mod tests {
     /// name on the blocklist still resolves: an allow rule wins.
     #[tokio::test]
     async fn a_blocklisted_name_is_refused_at_once_with_its_reason() {
-        use sodabox_common::blocklist::Blocklist;
-        use sodabox_common::event::RefusalReason;
-        use sodabox_common::policy::BlocklistEntry;
+        use minnixsoda_common::blocklist::Blocklist;
+        use minnixsoda_common::event::RefusalReason;
+        use minnixsoda_common::policy::BlocklistEntry;
 
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         let (r, _al) = resolver_with_domain("allowed.test");
-        let pending = sodabox_common::request::shared();
+        let pending = minnixsoda_common::request::shared();
         let entry = |name: &str| BlocklistEntry::Domain {
             name: name.into(),
             scope: DomainScope::Exact,
@@ -779,7 +779,7 @@ mod tests {
         // (an upstream failure), not REFUSED (a filter verdict).
         let (r, _al) = resolver_with_domain("allowed.test");
         let domains = r.domains();
-        let pending = sodabox_common::request::shared();
+        let pending = minnixsoda_common::request::shared();
         let r = r.with_pending(pending.clone());
         let task = {
             let q = wire::parse_query(&wire::build_query(0x22, "granted.test", TYPE_A).unwrap())
@@ -851,7 +851,7 @@ mod tests {
             ..VmPolicy::default()
         };
         let al = shared(Allowlist::from_policy(&pol).unwrap());
-        let pending = sodabox_common::request::shared();
+        let pending = minnixsoda_common::request::shared();
         let r = FilteringResolver::new(&pol, al, vec![upstream])
             .unwrap()
             .with_pending(pending.clone());
@@ -902,7 +902,7 @@ mod tests {
         assert!(p.windows(4).any(|w| w == [198, 51, 100, 5]));
 
         // Ephemeral admitted, TTL clamped to floor, scoped to tcp/443.
-        use sodabox_common::allowlist::Decision;
+        use minnixsoda_common::allowlist::Decision;
         let al = al.read().unwrap();
         assert_eq!(al.ephemeral_len(), 1);
         assert!(matches!(
@@ -1001,7 +1001,7 @@ mod tests {
 
         // Only the resolved A IP is admitted for egress — the CNAME is not an
         // egress target and must not create an ephemeral entry.
-        use sodabox_common::allowlist::Decision;
+        use minnixsoda_common::allowlist::Decision;
         let al = al.read().unwrap();
         assert_eq!(al.ephemeral_len(), 1);
         assert!(matches!(
@@ -1069,7 +1069,7 @@ mod tests {
         let al = shared(Allowlist::from_policy(&pol).unwrap());
         al.write().unwrap().insert_ephemeral(EphemeralEntry {
             ip: "203.0.113.1".parse().unwrap(),
-            ports: sodabox_common::allowlist::PortSpec::any(),
+            ports: minnixsoda_common::allowlist::PortSpec::any(),
             proto: None,
             expiry: Instant::now() + Duration::from_secs(300),
             domain: "allowed.test".into(),
@@ -1262,7 +1262,7 @@ mod tests {
         assert_eq!(cap, None);
 
         // The proxy would now allow tcp/443 to that IP.
-        use sodabox_common::allowlist::Decision;
+        use minnixsoda_common::allowlist::Decision;
         let d = al.read().unwrap().evaluate(
             "203.0.113.10:443".parse().unwrap(),
             Proto::Tcp,

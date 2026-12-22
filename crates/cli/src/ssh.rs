@@ -1,7 +1,7 @@
 //! `soda ssh <vm> [command…]` (ADR-0011).
 //!
 //! Shells out to the system `ssh` with the single hardened, pinned-identity
-//! option set ([`sodabox_common::ssh::hardened_ssh_opts`], shared verbatim with
+//! option set ([`minnixsoda_common::ssh::hardened_ssh_opts`], shared verbatim with
 //! sync) against the VM's live host-loopback forward ([`SshEndpoint`], written by
 //! the supervisor). We `exec()` ssh so it fully owns the terminal and
 //! signals — an interactive session behaves exactly like a direct `ssh`.
@@ -10,7 +10,7 @@ use std::ffi::OsString;
 use std::os::unix::process::CommandExt;
 use std::process::Command;
 
-use sodabox_common::ssh::{hardened_ssh_opts, ssh_bin, tool_key_path, SshEndpoint};
+use minnixsoda_common::ssh::{hardened_ssh_opts, ssh_bin, tool_key_path, SshEndpoint};
 
 /// Build the full `ssh` argv (pure; unit-tested). `command` is the optional
 /// remote command; empty means an interactive login shell.

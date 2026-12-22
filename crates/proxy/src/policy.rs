@@ -15,11 +15,11 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Instant;
 
-use sodabox_common::allowlist::{Decision, Proto};
-use sodabox_common::event::{Event, Verdict};
-use sodabox_common::request::{refusal_reason, RequestVerdict, REQUEST_TTL};
+use minnixsoda_common::allowlist::{Decision, Proto};
+use minnixsoda_common::event::{Event, Verdict};
+use minnixsoda_common::request::{refusal_reason, RequestVerdict, REQUEST_TTL};
 // Re-exported so proxy callers keep a single import site.
-pub use sodabox_common::allowlist::{shared, SharedAllowlist};
+pub use minnixsoda_common::allowlist::{shared, SharedAllowlist};
 
 use crate::events::{now_ts, null_sink, EgressEvents};
 use crate::tcp::{DialFuture, Dialer};
@@ -37,7 +37,7 @@ pub struct PolicyDialer<D: Dialer> {
     events: Arc<dyn EgressEvents>,
     /// Where an undecided destination is parked for interactive approval
     /// (ADR-0021); `None` keeps the plain refuse-on-deny behavior (tests).
-    pending: Option<sodabox_common::request::PendingRequests>,
+    pending: Option<minnixsoda_common::request::PendingRequests>,
 }
 
 impl<D: Dialer> PolicyDialer<D> {
@@ -53,7 +53,7 @@ impl<D: Dialer> PolicyDialer<D> {
 
     /// Park undecided destinations in this table instead of refusing them
     /// (ADR-0021).
-    pub fn with_pending(mut self, pending: sodabox_common::request::PendingRequests) -> Self {
+    pub fn with_pending(mut self, pending: minnixsoda_common::request::PendingRequests) -> Self {
         self.pending = Some(pending);
         self
     }
@@ -189,8 +189,8 @@ impl<D: Dialer> Dialer for PolicyDialer<D> {
 mod tests {
     use super::*;
     use crate::tcp::DirectDialer;
-    use sodabox_common::allowlist::Allowlist;
-    use sodabox_common::policy::{Rule, VmPolicy};
+    use minnixsoda_common::allowlist::Allowlist;
+    use minnixsoda_common::policy::{Rule, VmPolicy};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
 
@@ -261,7 +261,7 @@ mod tests {
         let echo = spawn_echo().await;
         // Allowlist permits a different addr, so the echo is undecided.
         let al = allowlist_allowing("203.0.113.1:9".parse().unwrap());
-        let pending = sodabox_common::request::shared();
+        let pending = minnixsoda_common::request::shared();
         let dialer = PolicyDialer::new(al.clone(), Arc::new(DirectDialer), Proto::Tcp)
             .with_pending(pending.clone());
 
@@ -306,7 +306,7 @@ mod tests {
 
         // Allowlist permits a different addr, so the proxy's own addr is undecided.
         let al = allowlist_allowing("203.0.113.1:9".parse().unwrap());
-        let pending = sodabox_common::request::shared();
+        let pending = minnixsoda_common::request::shared();
         let dialer =
             PolicyDialer::new(al, Arc::new(DirectDialer), Proto::Tcp).with_pending(pending.clone());
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -335,7 +335,7 @@ mod tests {
     async fn held_dst_fails_when_denied() {
         let echo = spawn_echo().await;
         let al = allowlist_allowing("203.0.113.1:9".parse().unwrap());
-        let pending = sodabox_common::request::shared();
+        let pending = minnixsoda_common::request::shared();
         let dialer = PolicyDialer::new(al.clone(), Arc::new(DirectDialer), Proto::Tcp)
             .with_pending(pending.clone());
 
@@ -354,9 +354,9 @@ mod tests {
     /// Nobody is asked, and the refusal says why.
     #[tokio::test]
     async fn a_blocklisted_dst_is_refused_at_once_with_its_reason() {
-        use sodabox_common::blocklist::Blocklist;
-        use sodabox_common::event::RefusalReason;
-        use sodabox_common::policy::BlocklistEntry;
+        use minnixsoda_common::blocklist::Blocklist;
+        use minnixsoda_common::event::RefusalReason;
+        use minnixsoda_common::policy::BlocklistEntry;
 
         struct Sink(std::sync::Mutex<Vec<Event>>);
         impl EgressEvents for Sink {
@@ -367,7 +367,7 @@ mod tests {
 
         let echo = spawn_echo().await;
         let al = allowlist_allowing("203.0.113.1:9".parse().unwrap());
-        let pending = sodabox_common::request::shared();
+        let pending = minnixsoda_common::request::shared();
         pending.set_blocklist(
             Blocklist::from_policy(&VmPolicy {
                 blocklist: vec![BlocklistEntry::Ip {

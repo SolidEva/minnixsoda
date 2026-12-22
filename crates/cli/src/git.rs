@@ -10,12 +10,12 @@ use std::ffi::OsString;
 use std::os::unix::process::CommandExt;
 use std::process::Command;
 
-use sodabox_common::git::{git_bin, remote_ext_url};
-use sodabox_common::ssh::{hardened_ssh_opts, ssh_bin, tool_key_path, SshEndpoint};
+use minnixsoda_common::git::{git_bin, remote_ext_url};
+use minnixsoda_common::ssh::{hardened_ssh_opts, ssh_bin, tool_key_path, SshEndpoint};
 
 /// Service names the proxy will exec on the guest. Defensive allowlist: the
 /// service string is the one piece of this command line not authored by
-/// sodabox itself (git supplies it).
+/// minnixsoda itself (git supplies it).
 const ALLOWED_SERVICES: [&str; 2] = ["git-upload-pack", "git-receive-pack"];
 
 /// `soda git-proxy`: build the ssh argv and `exec()` it — git-remote-ext
@@ -72,7 +72,7 @@ pub fn git_remote(vm: &str, user: &str, force: bool, remove: bool) -> anyhow::Re
     let desired = remote_ext_url(vm, user);
     let existing = current_remote_url(vm)?;
     match plan_remote_write(existing.as_deref(), &desired, force) {
-        RemoteAction::NoOp => println!("remote '{vm}' already configured for sodabox"),
+        RemoteAction::NoOp => println!("remote '{vm}' already configured for minnixsoda"),
         RemoteAction::Add => {
             run_git(&["remote", "add", vm, &desired])?;
             println!(
@@ -85,7 +85,7 @@ pub fn git_remote(vm: &str, user: &str, force: bool, remove: bool) -> anyhow::Re
             println!("repointed remote '{vm}' -> {desired}");
         }
         RemoteAction::Refuse(url) => anyhow::bail!(
-            "remote '{vm}' already exists ({url}) and isn't sodabox's — pass --force to repoint it"
+            "remote '{vm}' already exists ({url}) and isn't minnixsoda's — pass --force to repoint it"
         ),
     }
     set_host_push_refspec(vm)?;
@@ -120,7 +120,7 @@ fn set_host_push_refspec(vm: &str) -> anyhow::Result<()> {
 /// git refuses the `ext` transport by default (it can run an arbitrary
 /// command, so git treats it like `fd`: opt-in only) — without this, every
 /// unwrapped `git push <vm>` / `git pull <vm>` ADR-0013 promises would fail
-/// with "transport 'ext' not allowed". `git-remote` is the one place sodabox
+/// with "transport 'ext' not allowed". `git-remote` is the one place minnixsoda
 /// creates such a remote, so it's the right place to opt the repo in, scoped
 /// to local config rather than the user's global git config.
 fn allow_ext_protocol() -> anyhow::Result<()> {

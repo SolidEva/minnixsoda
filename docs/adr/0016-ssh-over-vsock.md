@@ -61,13 +61,13 @@ The socket path is a pure function of the VM name, so a generated ssh_config
 fragment can describe every VM up front:
 
 ```
-Host sodabox-<vm>
+Host minnixsoda-<vm>
   ProxyCommand <vsock connect helper> <runtime_dir>/ssh.vsock 22
   # ... hardened_ssh_opts, pinned identity, known_hosts ...
 ```
 
 `soda git-remote` then sets an ordinary remote,
-`sodabox-<vm>:/var/work/project`, and `git-proxy` and the `ext::` URL go away.
+`minnixsoda-<vm>:/var/work/project`, and `git-proxy` and the `ext::` URL go away.
 If the VM is down, the error still comes from the ProxyCommand ("socket not
 found"), not a connection refused on some port.
 
@@ -88,7 +88,7 @@ found"), not a connection refused on some port.
 - **Risks & open questions:**
   - **Which helper does the handshake:** `systemd-ssh-proxy` (its `vsock-mux/`
     form targets exactly this socket type, but needs a recent systemd on the
-    host), `socat`, or a small hidden `sodabox` verb. The last one adds a sodabox
+    host), `socat`, or a small hidden `minnixsoda` verb. The last one adds a minnixsoda
     proxy back, but a stateless one with no endpoint lookup.
   - **Guest→host direction:** in hybrid mode, a guest's `connect()` to the host
     CID is forwarded to `<socket>_<port>` on the host. Nothing must ever listen

@@ -17,7 +17,7 @@
 3. **Can passt's `--dns-forward` target an arbitrary in-netns resolver address?**
    — **Yes.** Guest DNS sent to `10.0.2.3` (passt's `--dns-forward`) was forwarded
    by passt to our chosen upstream `203.0.113.53` (a coredns instance on an
-   in-netns dummy interface). The guest resolved `spike.sodabox.test → 192.0.2.222`
+   in-netns dummy interface). The guest resolved `spike.minnixsoda.test → 192.0.2.222`
    round-trip.
 
 ## The working setup (all inside one `unshare -Un --map-root-user`)
@@ -72,7 +72,7 @@ addresses are arbitrary and under our control.
 6. **Test-tooling only:** dnsmasq refuses to start in a single-uid userns
    (`setgroups` denied when dropping to `nogroup`/`root`). coredns (no privilege
    drop) works cleanly. The product resolver is our own Rust component, so this
-   doesn't affect sodabox — noted so future test scaffolding uses coredns or
+   doesn't affect minnixsoda — noted so future test scaffolding uses coredns or
    matching creds.
 
 ## Rootless note

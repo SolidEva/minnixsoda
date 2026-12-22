@@ -107,7 +107,7 @@ fn run_ip(args: &[&str]) -> io::Result<()> {
 }
 
 /// Environment override for the `ip` (iproute2) binary.
-pub const IP_BIN_ENV: &str = "SODABOX_IP";
+pub const IP_BIN_ENV: &str = "MINNIXSODA_IP";
 
 #[cfg(test)]
 mod tests {

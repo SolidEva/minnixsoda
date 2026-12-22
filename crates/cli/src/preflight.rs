@@ -2,7 +2,7 @@
 //! access to `/dev/kvm` (ADR-0002) and the ability to create unprivileged
 //! user + network namespaces (ADR-0004) — plus report the bundled helper tools.
 //!
-//! sodabox refuses to modify the host, so preflight only *diagnoses*: it prints
+//! minnixsoda refuses to modify the host, so preflight only *diagnoses*: it prints
 //! remediation the user can apply themselves and never changes anything.
 
 use std::path::Path;
@@ -145,7 +145,7 @@ fn userns_diagnostics() {
             println!("         {path} = {}  ({note})", v.trim());
         }
     }
-    hint("enable unprivileged user namespaces (see the sysctls above); sodabox cannot do this for you");
+    hint("enable unprivileged user namespaces (see the sysctls above); minnixsoda cannot do this for you");
 }
 
 /// Report the bundled helper binaries. Informational: the flake provides pinned
@@ -163,7 +163,7 @@ fn check_tools() {
             Some(p) => line_info(tool, &format!("found at {}", p.display())),
             None => line_info(
                 tool,
-                "not on PATH (provided by the sodabox flake at runtime)",
+                "not on PATH (provided by the minnixsoda flake at runtime)",
             ),
         }
     }

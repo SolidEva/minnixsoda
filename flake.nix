@@ -1,5 +1,5 @@
 {
-  description = "sodabox — rootless microVM sandbox with deny-by-default egress";
+  description = "minnixsoda — rootless microVM sandbox with deny-by-default egress";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
   inputs.git-hooks.url = "github:cachix/git-hooks.nix";
@@ -41,31 +41,31 @@
     {
       packages = forAllSystems (
         _system: pkgs: rec {
-          sodabox = pkgs.callPackage ./nix/package.nix { };
-          default = sodabox;
+          minnixsoda = pkgs.callPackage ./nix/package.nix { };
+          default = minnixsoda;
         }
       );
 
-      # Adds `pkgs.sodabox` to a nixpkgs instance (see nix/overlay.nix):
-      #   nixpkgs.overlays = [ sodabox.overlays.default ];
+      # Adds `pkgs.minnixsoda` to a nixpkgs instance (see nix/overlay.nix):
+      #   nixpkgs.overlays = [ minnixsoda.overlays.default ];
       overlays.default = import ./nix/overlay.nix;
 
-      # The NixOS host module (ADR-0022): renders `sodabox.vms.*` into
-      # read-only definitions under /etc/sodabox/ for the unchanged rootless
+      # The NixOS host module (ADR-0022): renders `minnixsoda.vms.*` into
+      # read-only definitions under /etc/minnixsoda/ for the unchanged rootless
       # CLI. Also importable without flakes from a checkout/tarball:
-      #   imports = [ (import /path/to/sodabox/nix/nixos-module.nix) ];
+      #   imports = [ (import /path/to/minnixsoda/nix/nixos-module.nix) ];
       nixosModules = {
-        sodabox = import ./nix/nixos-module.nix;
-        default = self.nixosModules.sodabox;
+        minnixsoda = import ./nix/nixos-module.nix;
+        default = self.nixosModules.minnixsoda;
       };
 
       apps = forAllSystems (
         system: pkgs: rec {
-          sodabox = {
+          minnixsoda = {
             type = "app";
-            program = "${self.packages.${system}.sodabox}/bin/soda";
+            program = "${self.packages.${system}.minnixsoda}/bin/soda";
           };
-          default = sodabox;
+          default = minnixsoda;
           # Refreshes the vendored lock files: the guest's npins pins
           # (guest-default/npins), this flake's flake.lock and Cargo.lock.
           #   nix run .#update-deps            # all of them
@@ -104,7 +104,7 @@
             inherit (preCommit system pkgs) shellHook;
             # Rust toolchain plus the runtime helpers the tool drives at run time.
             # In the built package these are pinned into the wrapper (see
-            # packages.sodabox); here they are just on the dev shell's PATH.
+            # packages.minnixsoda); here they are just on the dev shell's PATH.
             packages =
               (preCommit system pkgs).enabledPackages
               ++ (with pkgs; [
@@ -130,7 +130,7 @@
       );
 
       # The pre-commit hooks on every system, plus the NixOS integration tests
-      # (nix/tests). Those boot real sodabox VMs inside the test VM, so they
+      # (nix/tests). Those boot real minnixsoda VMs inside the test VM, so they
       # need nested KVM on the build host; x86_64 only.
       checks = forAllSystems (
         system: pkgs:
@@ -143,7 +143,7 @@
             inherit nixpkgs pkgs;
           };
           # Render-only NixOS test (ADR-0022, chunk 8): the module renders a
-          # declared VM's three files under /etc/sodabox — a plain VM, no
+          # declared VM's three files under /etc/minnixsoda — a plain VM, no
           # nested KVM, no guest build, so it runs on every system; see the
           # header of nix/tests/module-render.nix.
           module-render = pkgs.testers.runNixOSTest (
@@ -154,7 +154,7 @@
           persist-modes = pkgs.testers.runNixOSTest (
             import ./nix/tests/persist-modes.nix {
               inherit nixpkgs;
-              sodabox = self.packages.x86_64-linux.sodabox;
+              minnixsoda = self.packages.x86_64-linux.minnixsoda;
             }
           );
           # The ADR-0022 e2e (chunk 9): a VM declared through the module,
@@ -163,7 +163,7 @@
           declarative-vms = pkgs.testers.runNixOSTest (
             import ./nix/tests/declarative-vms.nix {
               inherit nixpkgs;
-              sodabox = self.packages.x86_64-linux.sodabox;
+              minnixsoda = self.packages.x86_64-linux.minnixsoda;
             }
           );
           # The inference gateway against a real Ollama server, with the model
@@ -171,7 +171,7 @@
           inference-gateway = pkgs.testers.runNixOSTest (
             import ./nix/tests/inference-gateway.nix {
               inherit nixpkgs;
-              sodabox = self.packages.x86_64-linux.sodabox;
+              minnixsoda = self.packages.x86_64-linux.minnixsoda;
             }
           );
           # `soda start --net` must not return until the guest is reachable over
@@ -179,7 +179,7 @@
           start-ssh-ready = pkgs.testers.runNixOSTest (
             import ./nix/tests/start-ssh-ready.nix {
               inherit nixpkgs;
-              sodabox = self.packages.x86_64-linux.sodabox;
+              minnixsoda = self.packages.x86_64-linux.minnixsoda;
             }
           );
         }

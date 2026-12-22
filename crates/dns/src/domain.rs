@@ -9,15 +9,15 @@
 
 use std::sync::{Arc, RwLock};
 
-use sodabox_common::allowlist::{PortSpec, Proto};
-use sodabox_common::policy::{normalize_name as normalize, DomainScope, Rule, VmPolicy};
+use minnixsoda_common::allowlist::{PortSpec, Proto};
+use minnixsoda_common::policy::{normalize_name as normalize, DomainScope, Rule, VmPolicy};
 
 /// The live domain allowlist shared between the DNS filter (reader, on every
 /// query) and the control plane (writer, on a live policy swap). Mirrors
 /// [`SharedAllowlist`] for the proxy's IP/ephemeral set so a `PolicySet` updates
 /// both consumers atomically.
 ///
-/// [`SharedAllowlist`]: sodabox_common::allowlist::SharedAllowlist
+/// [`SharedAllowlist`]: minnixsoda_common::allowlist::SharedAllowlist
 pub type SharedDomainAllowlist = Arc<RwLock<DomainAllowlist>>;
 
 /// Wrap a [`DomainAllowlist`] for sharing.

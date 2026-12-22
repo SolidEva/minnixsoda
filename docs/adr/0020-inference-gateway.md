@@ -32,7 +32,7 @@ Facts that shape the options:
   per-VM 10.0.2.0/24 can be handed to an in-process handler instead of being
   dialed out. No new listener and no new transport are needed.
 - The DNS filter (ADR-0005) can answer a reserved name under the guest search
-  domain `sodabox.internal`, and only when the policy allows it.
+  domain `minnixsoda.internal`, and only when the policy allows it.
 - Agent CLIs use **provider-native** APIs. Claude Code speaks the Anthropic
   Messages API (`ANTHROPIC_BASE_URL`), Codex speaks the OpenAI Responses API
   (`OPENAI_BASE_URL`), and most open-model tools speak OpenAI Chat Completions
@@ -148,9 +148,9 @@ added, its `/v1/messages` path doesn't collide with these.
 ### Reachability
 
 ```
-guest: OPENAI_BASE_URL=http://inference.sodabox.internal/v1
-       OLLAMA_HOST=http://inference.sodabox.internal
-  │ DNS: inference.sodabox.internal → 10.0.2.4   (only if a rule allows it,
+guest: OPENAI_BASE_URL=http://inference.minnixsoda.internal/v1
+       OLLAMA_HOST=http://inference.minnixsoda.internal
+  │ DNS: inference.minnixsoda.internal → 10.0.2.4   (only if a rule allows it,
   │                                               else REFUSED like any name)
   ▼
 passt → netns TPROXY → proxy: original dst 10.0.2.4:80
@@ -178,9 +178,9 @@ gateway: parse, resolve alias, check quota, strip client auth,
 - In v1 the guest leg is plain HTTP/1.1, which is enough for streaming (SSE)
   over a leg that never leaves the host (guest → passt → netns). If HTTPS is
   needed later, for clients that refuse `http://` base URLs or for
-  defence-in-depth, the gateway can serve TLS with a sodabox-issued
+  defence-in-depth, the gateway can serve TLS with a minnixsoda-issued
   certificate for its own name only. The guest then trusts that CA for
-  `*.sodabox.internal` only: we serve that name ourselves, so this is not a
+  `*.minnixsoda.internal` only: we serve that name ourselves, so this is not a
   MITM of anyone else's traffic. mTLS can be added the same way, but the
   connection already identifies the VM, so it only matters if the gateway
   ever moves out of the supervisor.
@@ -188,11 +188,11 @@ gateway: parse, resolve alias, check quota, strip client auth,
   passed through. That's not needed for the APIs in scope.
 - **Identity comes from the connection.** A connection that arrives on VM1's
   proxy is from VM1. The guest needs no gateway token, and clients get a
-  placeholder key (`sodabox`) only because the SDKs insist on one.
+  placeholder key (`minnixsoda`) only because the SDKs insist on one.
 
 ### Providers (host-wide, never copied into a VM)
 
-`$XDG_CONFIG_HOME/sodabox/providers/<name>.toml`, named like profiles
+`$XDG_CONFIG_HOME/minnixsoda/providers/<name>.toml`, named like profiles
 (ADR-0015):
 
 ```toml
@@ -200,7 +200,7 @@ description = "Mistral La Plateforme"
 api = "mistral"                        # openai | mistral | ollama
 base_url = "https://api.mistral.ai/v1" # including the version path
 # The secret is fetched at use and cached in memory only, never written to disk
-# by sodabox. Same idea as git's credential helpers.
+# by minnixsoda. Same idea as git's credential helpers.
 auth = { command = ["pass", "show", "llm/mistral"] }
 ```
 
@@ -211,7 +211,7 @@ base_url = "http://127.0.0.1:11434"    # the gateway dials from the host netns
 ```
 
 - `auth.command` (or `auth.env`) keeps the secret in the user's own store.
-  sodabox stores no secrets, which matches ADR-0019's "don't build secret
+  minnixsoda stores no secrets, which matches ADR-0019's "don't build secret
   features". Only the first line of the command's output counts, so `pass`
   entries work as they are.
 - `auth.header` defaults to `authorization` with the `Bearer` scheme. Another
@@ -225,7 +225,7 @@ base_url = "http://127.0.0.1:11434"    # the gateway dials from the host netns
   *what* (which models). The ledger holds *how much* (token balances).
 - *Amended 2026-12-18 ([ADR-0022](0022-declarative-vms-nixos-module.md)).*
   On NixOS hosts providers may also be declared in the host config, rendered
-  read-only under `/etc/sodabox/providers/`; a VM declared there resolves
+  read-only under `/etc/minnixsoda/providers/`; a VM declared there resolves
   its providers from that dir only, user VMs keep using their own.
 
 ### Aliases (per VM, in `policy.toml`)
@@ -283,7 +283,7 @@ requests use them up. There are no time windows (per day, per minute), no cap
 on a single request, and no money (see *Not in scope: money*).
 
 - **Balances are state, not policy.** They live in an append-only ledger in
-  the VM's data dir, `$XDG_DATA_HOME/sodabox/<vm>/quota.jsonl`, which the guest
+  the VM's data dir, `$XDG_DATA_HOME/minnixsoda/<vm>/quota.jsonl`, which the guest
   can't reach:
 
   ```
@@ -339,13 +339,13 @@ on a single request, and no money (see *Not in scope: money*).
   - Anthropic (when added): `400`, `type: invalid_request_error` (the shape of
     Anthropic's own "credit balance too low" error).
 
-  The message says what to do: `sodabox: token quota for 'big' on VM 'vm1' is
+  The message says what to do: `minnixsoda: token quota for 'big' on VM 'vm1' is
   used up. Grant more on the host: soda quota grant big <tokens> --vm vm1`. A
   `QuotaExhausted` event shows it in the TUI too.
 
 ### Not in scope: money
 
-sodabox counts tokens, not money. Calculating cost needs a price for each
+minnixsoda counts tokens, not money. Calculating cost needs a price for each
 model and each kind of token. Those prices change without notice, there's no
 API to look them up, and only the provider's bill is authoritative. Spend
 limits belong at the provider (workspace or project spend caps, OpenRouter key
@@ -500,7 +500,7 @@ counters but no guest-facing surface, which is the part worth sharing.
   - *Verified on a live VM (2026-10-31):* passt forwards guest connections to
     10.0.2.4 into the netns, where TPROXY hands them to the gateway. Also
     verified live:
-    - `inference.sodabox.internal`, and the short name `inference`, resolve
+    - `inference.minnixsoda.internal`, and the short name `inference`, resolve
       in the guest;
     - the guest's key is replaced and the model rewritten upstream;
     - usage is booked, a used-up quota returns 429 `insufficient_quota`, and a

@@ -1368,7 +1368,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "sodabox-cli"
+name = "minnixsoda-cli"
 version = "0.0.0"
 dependencies = [
  "anyhow",
@@ -1377,15 +1377,15 @@ dependencies = [
  "nix",
  "ratatui",
  "serde_json",
- "sodabox-common",
- "sodabox-gateway",
- "sodabox-supervisor",
+ "minnixsoda-common",
+ "minnixsoda-gateway",
+ "minnixsoda-supervisor",
  "tokio",
  "toml",
 ]
 
 [[package]]
-name = "sodabox-common"
+name = "minnixsoda-common"
 version = "0.0.0"
 dependencies = [
  "nix",
@@ -1397,16 +1397,16 @@ dependencies = [
 ]
 
 [[package]]
-name = "sodabox-dns"
+name = "minnixsoda-dns"
 version = "0.0.0"
 dependencies = [
  "anyhow",
- "sodabox-common",
+ "minnixsoda-common",
  "tokio",
 ]
 
 [[package]]
-name = "sodabox-gateway"
+name = "minnixsoda-gateway"
 version = "0.0.0"
 dependencies = [
  "bytes",
@@ -1415,24 +1415,24 @@ dependencies = [
  "hyper-util",
  "reqwest",
  "serde_json",
- "sodabox-common",
+ "minnixsoda-common",
  "tokio",
  "toml",
 ]
 
 [[package]]
-name = "sodabox-proxy"
+name = "minnixsoda-proxy"
 version = "0.0.0"
 dependencies = [
  "anyhow",
  "nix",
  "socket2 0.5.10",
- "sodabox-common",
+ "minnixsoda-common",
  "tokio",
 ]
 
 [[package]]
-name = "sodabox-supervisor"
+name = "minnixsoda-supervisor"
 version = "0.0.0"
 dependencies = [
  "anyhow",
@@ -1440,10 +1440,10 @@ dependencies = [
  "serde",
  "serde_json",
  "socket2 0.5.10",
- "sodabox-common",
- "sodabox-dns",
- "sodabox-gateway",
- "sodabox-proxy",
+ "minnixsoda-common",
+ "minnixsoda-dns",
+ "minnixsoda-gateway",
+ "minnixsoda-proxy",
  "tokio",
  "toml",
 ]

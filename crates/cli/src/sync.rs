@@ -1,7 +1,7 @@
 //! `soda sync-vm` / `soda sync-host` (ADR-0011).
 //!
 //! File sync is `rsync` over the *same* hardened SSH transport as `soda ssh`
-//! ([`sodabox_common::ssh::ssh_rsh_command`]). It is deliberately **asymmetric**
+//! ([`minnixsoda_common::ssh::ssh_rsh_command`]). It is deliberately **asymmetric**
 //! and **delete-free** so a hostile or messy guest can never silently trash the
 //! host:
 //!
@@ -20,7 +20,7 @@ use std::ffi::OsString;
 use std::io::{self, IsTerminal, Write};
 use std::process::{Command, Stdio};
 
-use sodabox_common::ssh::{rsync_bin, ssh_rsh_command, tool_key_path, SshEndpoint};
+use minnixsoda_common::ssh::{rsync_bin, ssh_rsh_command, tool_key_path, SshEndpoint};
 
 /// Default guest work dir (on the persistent disk, bound to /var/work by the base
 /// guest module — outside $HOME, and where an interactive login lands). Sync

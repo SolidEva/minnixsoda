@@ -42,7 +42,7 @@ let
   # The guest input of a declared VM, as the module renders it (ADR-0022):
   # generated configuration.nix plus the pinned source; no npins. The symlink
   # target is in the closure through the string context of the builder text.
-  pinFixture = pkgs.runCommand "sodabox-mkguest-pin-fixture" { } ''
+  pinFixture = pkgs.runCommand "minnixsoda-mkguest-pin-fixture" { } ''
     mkdir -p $out
     cp ${./guest/configuration.nix} $out/configuration.nix
     ln -s ${nixpkgs.outPath} $out/nixpkgs
@@ -51,7 +51,7 @@ let
   # Same, plus an npins dir that would break the eval if it were preferred
   # over the pin (its nixpkgs does not exist): proves precedence, not just
   # presence.
-  pinOverNpinsFixture = pkgs.runCommand "sodabox-mkguest-pin-over-npins-fixture" { } ''
+  pinOverNpinsFixture = pkgs.runCommand "minnixsoda-mkguest-pin-over-npins-fixture" { } ''
     mkdir -p $out/npins
     cp ${./guest/configuration.nix} $out/configuration.nix
     ln -s ${nixpkgs.outPath} $out/nixpkgs
@@ -62,7 +62,7 @@ let
   # guest-generating options — the same declaration module-render pins
   # byte-wise. The environment.etc sources are the very store paths a
   # host's activation symlinks into /etc, so these are the guest inputs a
-  # declared VM really carries under /etc/sodabox/vms/<name>/guest/.
+  # declared VM really carries under /etc/minnixsoda/vms/<name>/guest/.
   moduleEvalWith =
     packages:
     (import "${nixpkgs}/nixos/lib/eval-config.nix" {
@@ -70,7 +70,7 @@ let
       modules = [
         ../nixos-module.nix
         {
-          sodabox.vms.agent = {
+          minnixsoda.vms.agent = {
             inherit packages;
             extraConfig.programs.git.enable = true;
           };
@@ -82,22 +82,22 @@ let
   # check below: its bytes must parse, carry the hostname, and its package
   # entries must pass types.package's check.
   moduleConfigWithPackages =
-    (moduleEvalWith [ pkgs.hello ])."sodabox/vms/agent/guest/configuration.nix".source;
+    (moduleEvalWith [ pkgs.hello ])."minnixsoda/vms/agent/guest/configuration.nix".source;
 
   # The packages-free render, as a guest dir: this one is pushed through the
   # full mkGuest eval (see the header for why packages are left out there).
   moduleRenderedNoPackages = moduleEvalWith [ ];
-  moduleFixture = pkgs.runCommand "sodabox-mkguest-module-fixture" { } ''
+  moduleFixture = pkgs.runCommand "minnixsoda-mkguest-module-fixture" { } ''
     mkdir -p $out
     cp ${
-      moduleRenderedNoPackages."sodabox/vms/agent/guest/configuration.nix".source
+      moduleRenderedNoPackages."minnixsoda/vms/agent/guest/configuration.nix".source
     } $out/configuration.nix
-    ln -s ${moduleRenderedNoPackages."sodabox/vms/agent/guest/nixpkgs".source} $out/nixpkgs
+    ln -s ${moduleRenderedNoPackages."minnixsoda/vms/agent/guest/nixpkgs".source} $out/nixpkgs
   '';
 
   # The whole check as one expression, evaluated pure by `nix eval` below.
   # Store paths only: the fixtures, the pinned source and mkGuest itself.
-  expr = pkgs.writeText "sodabox-mkguest-pin-expr.nix" ''
+  expr = pkgs.writeText "minnixsoda-mkguest-pin-expr.nix" ''
     let
       system = "${pkgs.stdenv.hostPlatform.system}";
       lib = import "${nixpkgs.outPath}/lib";
@@ -164,7 +164,7 @@ let
       )
   '';
 in
-pkgs.runCommand "sodabox-mkguest-pin"
+pkgs.runCommand "minnixsoda-mkguest-pin"
   {
     nativeBuildInputs = [ pkgs.nix ];
   }

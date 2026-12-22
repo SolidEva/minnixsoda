@@ -29,10 +29,10 @@ use tokio::process::{Child, Command};
 /// Environment override for the cloud-hypervisor binary. When unset the wrapper
 /// relies on `cloud-hypervisor` being on `PATH` (pinned there by the packaging
 /// wrapper).
-const CHV_BIN_ENV: &str = "SODABOX_CLOUD_HYPERVISOR";
+const CHV_BIN_ENV: &str = "MINNIXSODA_CLOUD_HYPERVISOR";
 /// Environment override for `ch-remote` (cloud-hypervisor's API client, used for
 /// a clean ACPI power-off). Shipped by the same package.
-const CH_REMOTE_BIN_ENV: &str = "SODABOX_CH_REMOTE";
+const CH_REMOTE_BIN_ENV: &str = "MINNIXSODA_CH_REMOTE";
 
 fn chv_bin() -> OsString {
     std::env::var_os(CHV_BIN_ENV).unwrap_or_else(|| OsString::from("cloud-hypervisor"))
@@ -311,11 +311,11 @@ mod tests {
             mem_mib: 2048,
             disks: vec![
                 Disk::store("/nix/store/ghi-store.erofs"),
-                Disk::data("/home/u/.local/share/sodabox/vm/data.img"),
+                Disk::data("/home/u/.local/share/minnixsoda/vm/data.img"),
             ],
             net_socket: None,
-            api_socket: Some(PathBuf::from("/run/user/1000/sodabox/vm/chv-api.sock")),
-            serial: Serial::File(PathBuf::from("/run/user/1000/sodabox/vm/console.log")),
+            api_socket: Some(PathBuf::from("/run/user/1000/minnixsoda/vm/chv-api.sock")),
+            serial: Serial::File(PathBuf::from("/run/user/1000/minnixsoda/vm/console.log")),
         }
     }
 
@@ -343,7 +343,7 @@ mod tests {
         // The data disk follows, read-write, still raw.
         assert_eq!(
             a[i + 2],
-            "path=/home/u/.local/share/sodabox/vm/data.img,image_type=raw"
+            "path=/home/u/.local/share/minnixsoda/vm/data.img,image_type=raw"
         );
     }
 
@@ -363,7 +363,7 @@ mod tests {
         );
         assert_eq!(
             value_after(&a, "--serial"),
-            "file=/run/user/1000/sodabox/vm/console.log"
+            "file=/run/user/1000/minnixsoda/vm/console.log"
         );
         assert_eq!(value_after(&a, "--console"), "off");
     }
@@ -373,7 +373,7 @@ mod tests {
         let a = args_str(&sample());
         assert_eq!(
             value_after(&a, "--api-socket"),
-            "/run/user/1000/sodabox/vm/chv-api.sock"
+            "/run/user/1000/minnixsoda/vm/chv-api.sock"
         );
 
         let mut b = sample();

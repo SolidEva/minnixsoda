@@ -12,8 +12,8 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use clap_complete::engine::{CompletionCandidate, PathCompleter, ValueCompleter};
-use sodabox_common::ssh::{hardened_ssh_opts, ssh_bin, tool_key_path, SshEndpoint};
-use sodabox_common::{paths, profile, vm, vm::VmMeta};
+use minnixsoda_common::ssh::{hardened_ssh_opts, ssh_bin, tool_key_path, SshEndpoint};
+use minnixsoda_common::{paths, profile, vm, vm::VmMeta};
 
 mod shells;
 pub use shells::{Bash, FlagsOnDash, Zsh};
@@ -49,7 +49,7 @@ pub fn dotfiles() -> Vec<CompletionCandidate> {
         .flatten()
         .filter(|e| e.path().is_dir())
         .filter_map(|e| e.file_name().into_string().ok())
-        .filter(|n| sodabox_common::dotfiles::validate_name(n).is_ok())
+        .filter(|n| minnixsoda_common::dotfiles::validate_name(n).is_ok())
         .collect();
     names.sort();
     names.into_iter().map(CompletionCandidate::new).collect()
@@ -57,7 +57,7 @@ pub fn dotfiles() -> Vec<CompletionCandidate> {
 
 /// Services a `service` rule can grant (ADR-0020).
 pub fn services() -> Vec<CompletionCandidate> {
-    sodabox_common::policy::SERVICES
+    minnixsoda_common::policy::SERVICES
         .iter()
         .map(|s| CompletionCandidate::new(*s))
         .collect()
@@ -66,7 +66,7 @@ pub fn services() -> Vec<CompletionCandidate> {
 /// Inference providers visible on this host (ADR-0020/0022): declared in
 /// the host config and the user's own, host first on a collision.
 pub fn providers() -> Vec<CompletionCandidate> {
-    sodabox_common::provider::list_all()
+    minnixsoda_common::provider::list_all()
         .unwrap_or_default()
         .into_iter()
         .map(|(name, _)| CompletionCandidate::new(name))
@@ -188,7 +188,7 @@ fn sh_quote(s: &str) -> String {
 pub fn models() -> Vec<CompletionCandidate> {
     let mut out = Vec::new();
     for m in VmMeta::list().unwrap_or_default() {
-        if let Ok(p) = sodabox_common::policy::VmPolicy::load(&m.name) {
+        if let Ok(p) = minnixsoda_common::policy::VmPolicy::load(&m.name) {
             for a in p.models {
                 out.push(CompletionCandidate::new(a.alias).help(Some(m.name.clone().into())));
             }

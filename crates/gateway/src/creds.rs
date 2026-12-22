@@ -1,6 +1,6 @@
 //! Provider credentials, fetched on first use and kept in memory only.
 //!
-//! sodabox stores no secrets (ADR-0019, ADR-0020): a provider names a command
+//! minnixsoda stores no secrets (ADR-0019, ADR-0020): a provider names a command
 //! (e.g. `pass show llm/mistral`) or an environment variable, and the
 //! gateway asks for the credential when a request first needs it. A provider
 //! that rejects it (401/403) has its cached copy dropped, so a rotated key is
@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::Duration;
 
-use sodabox_common::provider::{Auth, Provider};
+use minnixsoda_common::provider::{Auth, Provider};
 
 /// How long a credential command may take.
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
@@ -118,7 +118,7 @@ mod tests {
             .await
             .is_err());
         assert!(creds
-            .get(&provider(r#"{ env = "SODABOX_TEST_UNSET_VAR" }"#))
+            .get(&provider(r#"{ env = "MINNIXSODA_TEST_UNSET_VAR" }"#))
             .await
             .is_err());
     }

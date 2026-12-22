@@ -33,7 +33,7 @@ tables are never modified.
 VM (untrusted)
   │ vhost-user
   ▼
-passt (stock) ─── runs in per-VM netns "sodabox-<id>" ────────────┐
+passt (stock) ─── runs in per-VM netns "minnixsoda-<id>" ────────────┐
   │ opens outbound sockets *inside* this netns                    │
   ▼                                                               │  rules scoped
 nftables in the netns:  redirect all egress → filter proxy        │  to the netns,

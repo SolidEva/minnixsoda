@@ -13,7 +13,7 @@
 //!   - **Egress** — flow verdicts (proto, dst:port, matched rule).
 //!   - **DNS** — query verdicts (name, resolved IPs, TTL).
 //!   - **Policy** — the live policy version, its allowlist and its blocklist.
-//!   - **Status** — the sodabox logo beside VM state, configured CPU/RAM, and
+//!   - **Status** — the minnixsoda logo beside VM state, configured CPU/RAM, and
 //!     uptime. The logo is the PNG itself, placed over the panel's cells via
 //!     the kitty graphics protocol (kitty, Ghostty, WezTerm, Konsole, foot, …)
 //!     and scaled to the panel's lines; terminals that don't answer the
@@ -65,18 +65,18 @@ use ratatui::widgets::{Block, Clear, Paragraph, Wrap};
 use ratatui::Frame;
 use tokio::sync::mpsc;
 
-use sodabox_common::allowlist::{is_public_ip, PortSpec};
-use sodabox_common::blocklist::overridden_by;
-use sodabox_common::event::{DnsVerdict, Event, RefusalReason, Verdict};
-use sodabox_common::paths;
-use sodabox_common::policy::{
+use minnixsoda_common::allowlist::{is_public_ip, PortSpec};
+use minnixsoda_common::blocklist::overridden_by;
+use minnixsoda_common::event::{DnsVerdict, Event, RefusalReason, Verdict};
+use minnixsoda_common::paths;
+use minnixsoda_common::policy::{
     BlocklistEntry, DomainScope, GatewayConfig, ModelAlias, PolicyFile, QuotaMode, Rule, VmPolicy,
 };
-use sodabox_common::protocol::{Request, Response};
-use sodabox_common::quota::{self, Balances, Entry, Ledger, Reason};
-use sodabox_common::request::{origin_label, PendingRequest};
-use sodabox_common::vm::VmMeta;
-use sodabox_supervisor::control::{ControlClient, EventStream};
+use minnixsoda_common::protocol::{Request, Response};
+use minnixsoda_common::quota::{self, Balances, Entry, Ledger, Reason};
+use minnixsoda_common::request::{origin_label, PendingRequest};
+use minnixsoda_common::vm::VmMeta;
+use minnixsoda_supervisor::control::{ControlClient, EventStream};
 
 /// Per-panel retention. A tail only shows a screenful; this bounds memory well
 /// above any visible window while staying tiny.
@@ -89,7 +89,7 @@ const POPUP_WIDTH: u16 = 88;
 /// The longest port list the allow popup takes.
 const MAX_PORT_FIELD: usize = 64;
 
-/// The sodabox logo (`assets/logo_120x256.png`), embedded for the Status
+/// The minnixsoda logo (`assets/logo_120x256.png`), embedded for the Status
 /// panel: transmitted once over the kitty graphics protocol and placed over
 /// the panel's cells every frame (see [`detect_graphics`]).
 const LOGO_PNG: &[u8] = include_bytes!(concat!(
@@ -852,7 +852,7 @@ impl NotifyMode {
     }
 }
 
-/// Where the notify mode persists: `$XDG_CONFIG_HOME/sodabox/tui.toml`.
+/// Where the notify mode persists: `$XDG_CONFIG_HOME/minnixsoda/tui.toml`.
 fn notify_path() -> PathBuf {
     paths::config_dir().join("tui.toml")
 }
@@ -1719,7 +1719,7 @@ async fn apply_allow(vm: &str, target: &AllowTarget) -> anyhow::Result<(VmPolicy
 /// Validate that the edited policy compiles (fail-closed), bump its version and
 /// save `policy.toml` — comments preserved — returning the saved policy.
 fn save_bumped(vm: &str, file: &mut PolicyFile) -> anyhow::Result<VmPolicy> {
-    use sodabox_common::allowlist::Allowlist;
+    use minnixsoda_common::allowlist::Allowlist;
 
     let policy = file
         .policy()
@@ -1906,7 +1906,7 @@ async fn apply_resolve(
 async fn apply_grant(vm: &str, alias: &str, tokens: u64) -> anyhow::Result<String> {
     let delta = i64::try_from(tokens).map_err(|_| anyhow::anyhow!("token count too large"))?;
     Ledger::for_vm(vm).append(&Entry {
-        ts: sodabox_common::event::now_ts(),
+        ts: minnixsoda_common::event::now_ts(),
         alias: alias.to_string(),
         delta,
         reason: Reason::Grant,
@@ -1983,7 +1983,7 @@ async fn event_loop(
                 None => app.should_quit = true, // input thread gone
             },
             _ = redraw.tick() => {
-                app.prune_expired_requests(sodabox_common::event::now_ts());
+                app.prune_expired_requests(minnixsoda_common::event::now_ts());
                 draw_frame(terminal, app)?;
             }
         }
@@ -2680,7 +2680,7 @@ fn render_allow_popup(f: &mut Frame, popup: &AllowPopup) {
 fn popup_countdown(req: &PendingRequest) -> Span<'static> {
     let remaining = req
         .expires_ts
-        .saturating_sub(sodabox_common::event::now_ts());
+        .saturating_sub(minnixsoda_common::event::now_ts());
     Span::styled(
         format!("{remaining}s "),
         Style::default().fg(ttl_color(remaining)),
@@ -2806,7 +2806,7 @@ fn header(app: &App) -> Paragraph<'static> {
     };
     let mut spans = vec![
         Span::styled(
-            format!(" sodabox {} ", app.vm),
+            format!(" minnixsoda {} ", app.vm),
             Style::default().add_modifier(Modifier::BOLD),
         ),
         tab("1", "Network", app.tab == Tab::Network),
@@ -2865,7 +2865,7 @@ fn render_requests_panel(f: &mut Frame, area: Rect, app: &App) {
         return;
     }
 
-    let now = sodabox_common::event::now_ts();
+    let now = minnixsoda_common::event::now_ts();
     let height = inner.height as usize;
     // Show the window's end (newest last); with more requests than rows, the
     // cursor stays visible by scrolling from the selection.
@@ -3037,7 +3037,7 @@ fn status_lines(app: &App) -> Vec<Line<'static>> {
 }
 
 /// The Status panel: the VM's state, configured CPU/RAM, and uptime beside
-/// the sodabox logo, which sits at the panel's right edge. The logo's height
+/// the minnixsoda logo, which sits at the panel's right edge. The logo's height
 /// is constrained to the lines' — its placement rectangle is the panel's
 /// inner height, whatever that is. Terminals that don't answer the
 /// graphics-protocol probe get the fields alone.
@@ -3206,7 +3206,7 @@ fn render_gateway_panel(f: &mut Frame, area: Rect, app: &App) {
 
     let on = app.policy.gateway.as_ref().is_some_and(|g| g.enabled);
     let access = app.policy.rules.iter().any(|r| {
-        matches!(r, Rule::Service { name } if name == sodabox_common::policy::INFERENCE_SERVICE)
+        matches!(r, Rule::Service { name } if name == minnixsoda_common::policy::INFERENCE_SERVICE)
     });
     let flag = |ok: bool, yes: &str, no: &str| {
         let (text, color) = if ok {
@@ -4260,7 +4260,7 @@ mod tests {
 
     #[test]
     fn n_cycles_and_persists_the_notify_mode() {
-        let dir = std::env::temp_dir().join(format!("sodabox-tui-notify-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("minnixsoda-tui-notify-{}", std::process::id()));
         let mut a = app();
         a.notify_path = dir.join("tui.toml");
         assert_eq!(a.notify, NotifyMode::All);
@@ -4296,7 +4296,7 @@ mod tests {
     /// A notify file that doesn't exist, so a test `App` starts from the default
     /// mode and stays away from the real config dir.
     fn no_notify_file() -> PathBuf {
-        std::env::temp_dir().join("sodabox-tui-test-absent/tui.toml")
+        std::env::temp_dir().join("minnixsoda-tui-test-absent/tui.toml")
     }
 
     fn app() -> App {
@@ -4974,7 +4974,7 @@ mod tests {
         assert_eq!(a.balance_label(&free), "∞");
         a.quota.insert(
             "big".into(),
-            sodabox_common::quota::Balance {
+            minnixsoda_common::quota::Balance {
                 balance: -20,
                 initialized: true,
                 granted: 500,

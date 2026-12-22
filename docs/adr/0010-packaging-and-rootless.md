@@ -14,7 +14,7 @@ the guest images and pinned versions of cloud-hypervisor and passt.
 
 ## Decision
 
-Ship `sodabox` as a **Nix flake** that provides: the Rust CLI/supervisor package,
+Ship `minnixsoda` as a **Nix flake** that provides: the Rust CLI/supervisor package,
 pinned **cloud-hypervisor** and **passt** binaries, and **NixOS guest image**
 builds. The flake runs on **any Linux host with Nix installed**; the host does
 **not** need to be NixOS. All operation is rootless.
@@ -33,23 +33,23 @@ builds. The flake runs on **any Linux host with Nix installed**; the host does
 
 ### What the flake provides
 
-- `packages.sodabox` — the Rust CLI/supervisor/proxy/DNS binary/binaries
+- `packages.minnixsoda` — the Rust CLI/supervisor/proxy/DNS binary/binaries
   ([ADR-0009](0009-cli-and-tui.md)).
 - Pinned `cloud-hypervisor` and `passt` (reproducible, security-tracked
   versions).
 - ~~`packages.guestImage.*` — NixOS guest images~~ — **superseded by
   [ADR-0012](0012-guest-definition-user-owned.md):** the guest is **not** built
-  inside sodabox's flake. Its definition is materialized as **user-owned,
+  inside minnixsoda's flake. Its definition is materialized as **user-owned,
   npins-pinned sources in the config dir** so users can audit it and update
-  `nixpkgs` themselves. sodabox's flake builds only the CLI and the pinned
+  `nixpkgs` themselves. minnixsoda's flake builds only the CLI and the pinned
   host-side tools.
-- `apps.sodabox` for `nix run`; optional `nix profile install`.
+- `apps.minnixsoda` for `nix run`; optional `nix profile install`.
 - Optional `homeManagerModules` / `systemd --user` unit template for convenience
   (never a system-level unit).
   *Amended 2026-12-12 ([ADR-0022](0022-declarative-vms-nixos-module.md)).* A NixOS
   host module may generate opt-in, per-VM **system-level units that immediately
-  drop to the configured unprivileged user** (`sodabox.vms.<name>.autoStart`);
-  every sodabox process still runs unprivileged, and hosts remain any Linux.
+  drop to the configured unprivileged user** (`minnixsoda.vms.<name>.autoStart`);
+  every minnixsoda process still runs unprivileged, and hosts remain any Linux.
 
 ### Rootless posture (summary; enforced across ADRs)
 
@@ -63,7 +63,7 @@ builds. The flake runs on **any Linux host with Nix installed**; the host does
 - Because everything is delivered through Nix and runs in user space, a Debian/
   Fedora/Arch/etc. host with Nix works identically. The only host-level
   prerequisites are KVM access and unprivileged userns — both configurable
-  without `sodabox` touching the host.
+  without `minnixsoda` touching the host.
 
 ## Consequences
 

@@ -17,7 +17,7 @@ record why a rule is there. The policy must stay auditable: looking at one VM's
 ## Decision
 
 A **profile** is a named set of allow rules in
-`$XDG_CONFIG_HOME/sodabox/profiles/<name>.toml`. sodabox ships **vendor**
+`$XDG_CONFIG_HOME/minnixsoda/profiles/<name>.toml`. minnixsoda ships **vendor**
 profiles and keeps them current there. Users add their own files next to them.
 Profiles are **merged into** a VM's `policy.toml`, at `create --profiles a,b` or
 later with `soda profile add a,b`. Each merged rule is preceded by a
@@ -62,7 +62,7 @@ proto = "tcp"
   `tcp:443`; optional telemetry, error reporting and auto-updaters are left out.
   `github` and `nixpkgs` allow their hosts and subdomains on any port (for
   `github`, that lets git over SSH work too).
-- **sodabox owns these files.** Before any command that reads profiles, a vendor
+- **minnixsoda owns these files.** Before any command that reads profiles, a vendor
   file that is missing or differs from the shipped copy is rewritten atomically,
   and a warning is printed if local changes were discarded. Each file's header
   says so and tells the user to copy it under a new name to customise it.

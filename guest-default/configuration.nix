@@ -1,7 +1,7 @@
-# Default sodabox guest configuration — this file is YOURS.
+# Default minnixsoda guest configuration — this file is YOURS.
 #
-# sodabox materializes this into your config dir; edit it to shape what the
-# guest contains (packages, services, users). sodabox owns *how* the guest is
+# minnixsoda materializes this into your config dir; edit it to shape what the
+# guest contains (packages, services, users). minnixsoda owns *how* the guest is
 # built and booted (kernel, store image, launch) — see ADR-0012. Update the
 # pinned nixpkgs with `npins update` in this directory.
 #

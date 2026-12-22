@@ -20,7 +20,7 @@ let
   ci = closureInfo { rootPaths = [ toplevel ]; };
 in
 stdenvNoCC.mkDerivation {
-  name = "sodabox-guest-store.erofs";
+  name = "minnixsoda-guest-store.erofs";
   nativeBuildInputs = [ erofs-utils ];
   buildCommand = ''
     mkdir -p root/store

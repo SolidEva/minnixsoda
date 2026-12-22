@@ -14,7 +14,7 @@ use crate::BoxError;
 
 /// Called once with the usage the provider reported (if any), the content
 /// chunks streamed, and whether the body ended normally.
-pub type OnFinish = Box<dyn FnOnce(Option<sodabox_common::event::Tokens>, u64, bool) + Send>;
+pub type OnFinish = Box<dyn FnOnce(Option<minnixsoda_common::event::Tokens>, u64, bool) + Send>;
 
 pub struct MeteredBody {
     inner: Pin<Box<dyn Body<Data = Bytes, Error = BoxError> + Send>>,

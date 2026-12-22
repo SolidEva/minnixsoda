@@ -1,17 +1,17 @@
-# Integration test for the persistence modes (ADR-0014): real sodabox VMs —
+# Integration test for the persistence modes (ADR-0014): real minnixsoda VMs —
 # supervisor, netns, passt, nft, cloud-hypervisor on nested KVM, ssh — started
 # and stopped inside a NixOS test VM, checking what each mode keeps.
 #
 # The test VM has no network, so the guest cannot be nix-built at `start` time
 # (the default guest input fetches its pins). Instead it is built here, from the
-# repo's own mkGuest.nix/base.nix and a minimal configuration, and sodabox is
-# pointed at it through its `SODABOX_NIX_BUILD` seam: a stub that prints the
+# repo's own mkGuest.nix/base.nix and a minimal configuration, and minnixsoda is
+# pointed at it through its `MINNIXSODA_NIX_BUILD` seam: a stub that prints the
 # prebuilt store paths in `nix-build -A kernel -A initrd -A store -A toplevel`
 # order. Everything after the build is the real thing.
 #
 # Needs nested virtualization on the build host (the guest is a KVM VM inside
 # the test VM). Run: nix build .#checks.x86_64-linux.persist-modes
-{ nixpkgs, sodabox }:
+{ nixpkgs, minnixsoda }:
 { pkgs, lib, ... }:
 let
   guest = import ../guest/mkGuest.nix {
@@ -24,17 +24,17 @@ let
     printf '%s\n' ${guest.kernel} ${guest.initrd} ${guest.store} ${guest.toplevel}
   '';
 
-  # sodabox as the unprivileged user (it is rootless by design), with a short
+  # minnixsoda as the unprivileged user (it is rootless by design), with a short
   # runtime dir (unix socket paths must stay under SUN_LEN).
   sb = pkgs.writeShellScriptBin "sb" ''
     exec ${pkgs.util-linux}/bin/runuser -u alice -- env \
       HOME=/home/alice XDG_RUNTIME_DIR=/run/sb \
-      SODABOX_NIX_BUILD=${fakeNixBuild} \
-      ${lib.getExe sodabox} "$@"
+      MINNIXSODA_NIX_BUILD=${fakeNixBuild} \
+      ${lib.getExe minnixsoda} "$@"
   '';
 in
 {
-  name = "sodabox-persist-modes";
+  name = "minnixsoda-persist-modes";
 
   nodes.machine = {
     virtualisation = {
@@ -66,10 +66,10 @@ in
     ];
   };
 
-  # One sodabox VM per mode: vm-full (--persist full), vm-home (--persist home),
+  # One minnixsoda VM per mode: vm-full (--persist full), vm-home (--persist home),
   # vm-none (--persist none).
   testScript = ''
-    D = "/home/alice/.local/share/sodabox"
+    D = "/home/alice/.local/share/minnixsoda"
 
     def disk(vm, img):
         return f"{D}/{vm}/{img}"
@@ -120,7 +120,7 @@ in
     # Two collections that both supply .claude/settings.json; `agent` comes last
     # and wins.
     machine.succeed(
-        "runuser -u alice -- sh -c 'd=/home/alice/.config/sodabox/dotfiles"
+        "runuser -u alice -- sh -c 'd=/home/alice/.config/minnixsoda/dotfiles"
         " && mkdir -p $d/base/.claude $d/agent/.claude $d/agent/.aws"
         " && echo base > $d/base/.claude/settings.json && echo base > $d/base/.gitconfig"
         " && echo agent > $d/agent/.claude/settings.json"
@@ -191,9 +191,9 @@ in
         # The pin is written by the host before the first connection (no TOFU)
         # and matches the key the guest actually serves.
         host_fp = machine.succeed(f"ssh-keygen -lf {D}/vm-none/ssh_host_ed25519_key.pub").split()[1]
-        guest_fp = guest("vm-none", "ssh-keygen -lf /persistent/home/sodabox/ssh_host_ed25519_key").split()[1]
+        guest_fp = guest("vm-none", "ssh-keygen -lf /persistent/home/minnixsoda/ssh_host_ed25519_key").split()[1]
         assert host_fp == guest_fp, (host_fp, guest_fp)
-        machine.succeed(f"grep -q '^sodabox-vm-none ssh-ed25519 ' {D}/vm-none/known_hosts")
+        machine.succeed(f"grep -q '^minnixsoda-vm-none ssh-ed25519 ' {D}/vm-none/known_hosts")
         guest("vm-none", "echo mine > /root/.gitconfig")
         write_markers("vm-none")
         stop("vm-none")
