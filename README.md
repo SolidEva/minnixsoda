@@ -37,16 +37,35 @@ the host.
 * KVM enabled, available to your user (part of group `kvm`)
 * Nix daemon installed
 * User + Network Namespaces enabled
-* for one running VM, 8GiB Disk and 2 GiB RAM
+* for one running VM, at least 8GiB Disk and 2 GiB RAM
 
 ## Installation
+
+### With lon (or npins, or similar)
+
+```
+lon add github solideva/sodabox
+```
+
+```nix
+{ pkgs, ... }:
+let
+  sodabox = pkgs.callPackage "${sources.sodabox}/nix/package.nix" {};
+in
+{
+  imports = [
+    "${sources.sodabox}/nix/nixos-module.nix"
+  ]
+  environment.systemPackages = [ sodabox ];
+}
+```
 
 ### With flakes
 
 ```nix
 {
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
-  inputs.sodabox.url = "github:mguentner/sodabox";
+  inputs.sodabox.url = "github:solideva/sodabox";
 
   outputs =
     { nixpkgs, sodabox, ... }:
@@ -56,6 +75,9 @@ the host.
           (
             { pkgs, ... }:
             {
+              modules = [
+                sodabox.nixosModules.default
+              ]
               nixpkgs.overlays = [ sodabox.overlays.default ];
               environment.systemPackages = [ pkgs.sodabox ];
             }
@@ -66,18 +88,6 @@ the host.
 }
 ```
 
-### Without flakes
-
-```nix
-{ pkgs, ... }:
-let
-  sodabox = fetchTarball "https://github.com/mguentner/sodabox/archive/main.tar.gz";
-in
-{
-  nixpkgs.overlays = [ (import "${sodabox}/nix/overlay.nix") ];
-  environment.systemPackages = [ pkgs.sodabox ];
-}
-```
 
 ## Architecture
 
@@ -94,7 +104,7 @@ to modify the host (no tun/tap interfaces, `CAP_NET_ADMIN`, custom firewall chai
 
 ![sodabox architecture](./website/src/assets/architecture.png)
 
-## Usage
+## Getting Started
 
 ### Check requirements
 
@@ -114,7 +124,278 @@ soda preflight — host prerequisites
 [ ok ] all required checks passed.
 ```
 
-### Creating a VM
+### Configuring a VM and Gateway
+
+Vms can be defined in the host configuration using the nixos module.
+If you are on a system where you can use nixos modules (like NixOS or nix-darwin),
+this is the recommended way to configure sodabox VMs.
+
+```
+  sodabox = {
+    # see nix/nixos-module.nix for all available options
+    vms = {
+      # A vm configured with some basic tools
+      # NOTE: vms are not restarted on nixos rebuild
+      # following a configuration change, you must `soda stop` and `soda start`
+      examplevm = {
+        cpus = 12;
+        mem = "12G";
+        disk = "100G";
+        homeDisk = "10G";
+        persist = "full";
+
+        # pin the vms nixpkgs to the same as the host, or to some
+        # other nixpkgs
+        nixpkgs = sources.nixpkgs-unstable;
+
+        packages = [
+          pkgs.helix
+          pkgs.coreutils
+          pkgs.bashInteractive
+        ];
+
+        extraConfig = {
+          # since the vm configuration.nix is
+          # just a normal configuration.nix, you can import other modules
+          imports = [ ./mynixosmodule.nix ];
+          programs.git.enable = true;
+        };
+
+        # network egress policy rules
+        # NOTE: right now rules *cannot* be modified or extended at vm runtime
+        # allowing/disallowing a domain requires a host rebuild, followed by
+        # a vm stop/start (or soda policy push)
+        policy = {
+          rules = [
+            {
+              kind = "domain";
+              name = "github.com";
+              ports = "443";
+            }
+          ];
+        };
+
+        # give the vm access to the llm gateway, which is how
+        # sodabox proxies requests to llm providers
+        # and keeps secrets out of the vm
+        gateway = {
+          enable = true;
+          # sets no quote for any model this vm uses
+          # per model quotas can also be applied
+          quota = "unlimited";
+          models = [
+            {
+              alias = "default";
+              provider = "bigprovider";
+              model = "glm-latest";
+            }
+          ];
+        };
+      };
+    };
+
+    providers = {
+      bigprovider = {
+        api = "openai";
+        baseUrl = "http://someprovider.com/v1";
+        auth = {
+          command = [
+            "cat"
+            "/home/eva/.config/llm/providerauthkey"
+          ];
+        };
+      };
+    };
+  };
+
+```
+
+After your nixos rebuild, ensure your provider configuration is correct and auth is working
+```
+❱ soda provider test bigprovider
+# if you run into issues, ensure your provider is available under
+# soda provider ls
+```
+
+Next list the available vm definitions
+```
+❱ soda ls
+NAME             CPUS      MEM     DISK  PERSIST  SOURCE         STATE
+examplevm          12      12G     100G  full     declared       never started
+```
+
+Start your VM
+
+```
+❱ soda start examplevm --net
+starting VM 'examplevm' in the background…
+  …still starting (building the guest can take a while on first run)
+VM 'testvm' is up (supervisor pid 144803, 16s).
+  ssh:  soda ssh examplevm
+  stop: soda stop examplevm
+  log:  /run/user/1000/sodabox/examplevm/supervisor.log
+```
+An instance of a declared vm is owned by the user that started it.
+The guest disks and other runtime files are stored
+in the users `~/.local/share/sodabox`
+
+Access it via ssh
+```
+❱ soda ssh examplevm
+```
+
+Start the TUI in another terminal to view network egress and inference usage
+
+```
+❱ soda tui examplevm
+```
+
+![sodabox](./website/src/assets/tui_empty.png)
+
+Inside the VM you can now query the inference API:
+
+```
+$ curl http://inference.sodabox.internal/v1/models
+{"data":[{"created":0,"id":"default","object":"model","owned_by":"sodabox"}],"object":"list"}
+```
+Query it
+
+```
+curl http://inference.sodabox.internal/v1/chat/completions \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "default",
+    "messages": [{"role": "user", "content": "Say hi"}],
+    "stream": false
+  }'
+```
+
+You now have a functional sodabox vm!
+
+## Additional Usage
+
+### Pi model config
+
+For pi, the config looks like this
+
+```json
+{
+  "providers": {
+    "mistral": {
+      "baseUrl": "http://inference.sodabox.internal",
+      "api": "openai",
+      "apiKey": "sodabox"
+    }
+  }
+}
+```
+
+or like this
+
+```json
+{
+  "providers": {
+    "localhost": {
+      "baseUrl": "http://inference.sodabox.internal/v1",
+      "api": "openai-completions",
+      "apiKey": "sodabox",
+      "models": [
+        {
+          "id": "qwen3.8:27b",
+          "reasoning": true,
+          "compat": {
+            "supportsDeveloperRole": false,
+            "supportsReasoningEffort": true,
+            "thinkingFormat": "reasoning_effort"
+          },
+          "thinkingLevelMap": {
+            "off": "none",
+            "minimal": "low",
+            "low": "low",
+            "medium": "medium",
+            "high": "high",
+            "xhigh": "xhigh",
+            "max": "max"
+          }
+        }
+      ]
+    }
+  }
+}
+```
+
+### rsync / file copy
+
+Inside your project folder, do
+
+```
+$ soda sync-vm examplevm
+sync-vm: pushing ./ -> root@127.0.0.1:/var/work/project/
+```
+
+to copy the whole folder to the vm. You may exclude parts using `--exclude`.
+
+Once you are done, copy `/var/work/project` back to the host:
+
+```
+$ soda sync-host examplevm
+sync-host: pulling root@127.0.0.1:/var/work/project/ -> ./  (host files may be overwritten)
+2 path(s) would change:
+    ./
+    README.md
+Pull? [a]ll / [i]nteractive / [N]o:
+```
+
+You can also copy individual files:
+
+```
+$ soda cp README.md examplevm:/tmp/.
+```
+
+You may use tab-completion for `soda cp`.
+
+Pay attention when using `rsync` to sync a `git` repository it may contain
+hostile [git hooks](https://git-scm.com/book/en/v2/Customizing-Git-Git-Hooks).
+
+### git
+
+The best way to handle multiple versions of your project folder is to use native git.
+For this, first set up a new remote that points to the VM using a `soda` helper.
+
+```
+soda git-remote examplevm
+added remote 'examplevm' -> ext::soda git-proxy examplevm --user root %S
+  now: git push examplevm <branch> (lands as host/<branch> in the VM; merge it there) / git pull examplevm
+```
+
+Once you push to this remote, your local repository will end up inside the VM at `/var/work/project`
+under the `ref` namespace `host`.
+To work on `main`, do `git checkout -b main host/main`.
+When you commit inside the VM, fetch new commits into the host using `git fetch examplevm`. You can
+then review these commits (e.g. `git show examplevm/main`) and merge / cherry-pick them.
+
+
+### Stopping a VM
+
+```
+$ soda stop examplevm
+```
+
+Depending on the persistence settings, this will delete the root disk or all disk,
+leaving at least the configuration and policy.
+
+### Removing a VM
+
+```
+$ soda rm examplevm
+```
+
+removing a declared vm will wipe the disks, and runtime config from
+the users `~/.local/share/sodabox`
+
+## Manual VM configuration aka "user" VMs
+
+Using sodabox this way is discouraged. Please use the nixos module instead if possible.
 
 First we create the VM
 
@@ -149,46 +430,8 @@ you to keep config files and application state but throw away all other state.
 This makes it possible to create more VMs as each only takes max. ~ 1 GiB of storage
 when stopped. They will only take more storage while running.
 
-### Starting a VM
 
-```
-$ soda start examplevm --net
-starting VM 'examplevm' in the background…
-  …still starting (building the guest can take a while on first run)
-VM 'examplevm' is up (supervisor pid 81227, 21s).
-  ssh:  soda ssh examplevm
-  stop: soda stop examplevm
-  log:  /run/user/1000/sodabox/examplevm/supervisor.log
-```
-
-It makes sense to start the corresponding TUI immediately:
-
-```
-$ soda tui examplevm
-```
-
-Afterwards, ssh into the VM: `soda ssh examplevm`. The command automatically adds
-the correct ssh identity. Inside the VM, try `curl https://example.com`. You will
-see the egress attempts in the TUI. It also allows you to `allow` or `deny` them.
-
-![sodabox](./website/src/assets/tui_empty.png)
-
-### Stopping a VM
-
-```
-$ soda stop examplevm
-```
-
-Depending on the persistence settings, this will delete the root disk or all disk,
-leaving at least the configuration and policy.
-
-### Removing a VM
-
-```
-$ soda rm examplevm
-```
-
-### Updating VMs
+### Updating "user" VMs
 
 When creating a `sodabox` VM for the first time, it will copy the current `npins`
 sources. After that you will need to update these yourself. This also allows you
@@ -203,9 +446,7 @@ $ npins update nixpkgs
 to update the nixpkgs source that is used for building all VMs.
 Check out [npins](https://github.com/andir/npins) for more options.
 
-## Inference gateway
-
-A VM can use LLM providers without ever holding their API keys.
+### Inference gateway
 
 Define a provider once per host, in
 `$XDG_CONFIG_HOME/sodabox/providers/<name>.toml`. It names where the key comes
@@ -216,8 +457,6 @@ api = "mistral"                     # openai | mistral | ollama
 base_url = "https://api.mistral.ai/v1"
 auth = { command = ["pass", "show", "llm/mistral"] }
 ```
-
-### Usage
 
 Check it, and see which models it offers (this costs no tokens):
 
@@ -289,55 +528,6 @@ The guest sees only its aliases (`big` above) and can't reach other models.
 When a quota runs out, requests fail with an error that names the
 `soda quota grant` command to run.
 
-#### Pi model config
-
-For pi, the config looks like this
-
-```json
-{
-  "providers": {
-    "mistral": {
-      "baseUrl": "http://inference.sodabox.internal",
-      "api": "openai",
-      "apiKey": "sodabox"
-    }
-  }
-}
-```
-
-or like this
-
-```json
-{
-  "providers": {
-    "localhost": {
-      "baseUrl": "http://inference.sodabox.internal/v1",
-      "api": "openai-completions",
-      "apiKey": "sodabox",
-      "models": [
-        {
-          "id": "qwen3.8:27b",
-          "reasoning": true,
-          "compat": {
-            "supportsDeveloperRole": false,
-            "supportsReasoningEffort": true,
-            "thinkingFormat": "reasoning_effort"
-          },
-          "thinkingLevelMap": {
-            "off": "none",
-            "minimal": "low",
-            "low": "low",
-            "medium": "medium",
-            "high": "high",
-            "xhigh": "xhigh",
-            "max": "max"
-          }
-        }
-      ]
-    }
-  }
-}
-```
 ## Shell completion
 
 The nix package installs completions for bash, zsh and fish. They complete
@@ -350,58 +540,6 @@ source <(COMPLETE=bash soda)   # ~/.bashrc
 source <(COMPLETE=zsh soda)    # ~/.zshrc
 COMPLETE=fish soda | source    # ~/.config/fish/config.fish
 ```
-
-## Workflows
-
-### rsync / file copy
-
-Inside your project folder, do
-
-```
-$ soda sync-vm examplevm
-sync-vm: pushing ./ -> root@127.0.0.1:/var/work/project/
-```
-
-to copy the whole folder to the vm. You may exclude parts using `--exclude`.
-
-Once you are done, copy `/var/work/project` back to the host:
-
-```
-$ soda sync-host examplevm
-sync-host: pulling root@127.0.0.1:/var/work/project/ -> ./  (host files may be overwritten)
-2 path(s) would change:
-    ./
-    README.md
-Pull? [a]ll / [i]nteractive / [N]o:
-```
-
-You can also copy individual files:
-
-```
-$ soda cp README.md examplevm:/tmp/.
-```
-
-You may use tab-completion for `soda cp`.
-
-Pay attention when using `rsync` to sync a `git` repository it may contain
-hostile [git hooks](https://git-scm.com/book/en/v2/Customizing-Git-Git-Hooks).
-
-### git
-
-The best way to handle multiple versions of your project folder is to use native git.
-For this, first set up a new remote that points to the VM using a `soda` helper.
-
-```
-soda git-remote examplevm
-added remote 'examplevm' -> ext::soda git-proxy examplevm --user root %S
-  now: git push examplevm <branch> (lands as host/<branch> in the VM; merge it there) / git pull examplevm
-```
-
-Once you push to this remote, your local repository will end up inside the VM at `/var/work/project`
-under the `ref` namespace `host`.
-To work on `main`, do `git checkout -b main host/main`.
-When you commit inside the VM, fetch new commits into the host using `git fetch examplevm`. You can
-then review these commits (e.g. `git show examplevm/main`) and merge / cherry-pick them.
 
 ## Influences
 
