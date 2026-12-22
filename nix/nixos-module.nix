@@ -954,7 +954,7 @@ let
       };
 
       homeDisk = lib.mkOption {
-        type = lib.types.nullOr lib.types.str;
+        type = lib.types.str;
         default = "1G";
         description = ''
           Home disk size `create --home-disk`.
