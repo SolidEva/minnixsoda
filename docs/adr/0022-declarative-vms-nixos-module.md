@@ -124,8 +124,6 @@ inputs.sodabox.url = "github:mguentner/sodabox";
   imports = [ sodabox.nixosModules.sodabox ];
 
   sodabox = {
-    package = pkgs.sodabox;        # default; needs the overlay (nix/overlay.nix)
-
     # host-wide inference providers (ADR-0020). `auth` is a command/env
     # reference — there is deliberately no option for a literal key.
     providers.mistral = {

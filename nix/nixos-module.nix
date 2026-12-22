@@ -1335,19 +1335,6 @@ let
 in
 {
   options.sodabox = {
-    # Used by the later autoStart units (ADR-0022 commit 4); nothing forces
-    # it in commit 1, so a host that declares only VMs does not need the
-    # overlay (nix/overlay.nix) — the default is forced by whatever uses it.
-    package = lib.mkOption {
-      type = lib.types.package;
-      default = pkgs.sodabox;
-      description = ''
-        The sodabox package this host's declared VMs run. The default needs
-        the sodabox overlay (nix/overlay.nix); set it explicitly if you do
-        not add the overlay.
-      '';
-    };
-
     vms = lib.mkOption {
       type = lib.types.attrsOf (lib.types.submodule vmOptions);
       default = { };
