@@ -1,10 +1,10 @@
 # sodabox
 
-![sodabox](./website/src/assets/readme_header.png)
+![sodabox](./docs/assets/readme_header.png)
 
 microVMs for agents, analyses and experiments powered by NixOS
 
-![sodabox tui](./website/src/assets/tui.gif)
+![sodabox tui](./docs/assets/tui.gif)
 
 - run multiple VMs on a single host
 - fully filtered traffic egress using policies and profiles
@@ -13,10 +13,7 @@ microVMs for agents, analyses and experiments powered by NixOS
 - file transfer via rsync or git
 - ephemeral, home-persisted or full-persisted VMs
 - disk, memory and CPU cores are configurable
-- user-space only, no need to change system configuration!
-
-
-*There are [many sandboxes](https://pleasedonotescape.com/). But this one is [mine](https://mguentner.de).*
+- fully declarative configuration
 
 ## Threat model
 
@@ -102,7 +99,7 @@ from which traffic is routed out using `TPROXY` nftables commands to a final pro
 running in the host. This combination makes sodabox a 100% user-space solution without needing
 to modify the host (no tun/tap interfaces, `CAP_NET_ADMIN`, custom firewall chains)!
 
-![sodabox architecture](./website/src/assets/architecture.png)
+![sodabox architecture](./docs/assets/architecture.png)
 
 ## Getting Started
 
@@ -250,7 +247,7 @@ Start the TUI in another terminal to view network egress and inference usage
 ❱ soda tui examplevm
 ```
 
-![sodabox](./website/src/assets/tui_empty.png)
+![sodabox](./docs/assets/tui_empty.png)
 
 Inside the VM you can now query the inference API:
 
@@ -543,13 +540,16 @@ COMPLETE=fish soda | source    # ~/.config/fish/config.fish
 
 ## Influences
 
+- https://github.com/mguentner/sodabox (what minnixsoda forked from! <3)
 - https://github.com/finbarr/yolobox
 - https://github.com/illustris/cogbox
 - https://github.com/microvm-nix/microvm.nix
 
+*There are [many sandboxes](https://pleasedonotescape.com/)*
+
 ## Transparency
 
-Built mostly using agents. Human facing content (documentation, TUI) was edited by an human.
+Built mostly using agents. Human facing content (documentation, TUI) was written and edited by an human.
 
 ## License
 
