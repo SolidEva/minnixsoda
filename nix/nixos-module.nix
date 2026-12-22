@@ -491,7 +491,7 @@ let
   # `<definitions root>/vms/<name>/definition.toml` — byte-compatible with
   # `VmDefinition`'s serde serialization (crates/common/src/definition.rs),
   # whose roundtrip test pins the same bytes from the Rust side: field order
-  # name, cpus, mem, disk, homeDisk (only when set), persist, one
+  # name, cpus, mem, disk, homeDisk, persist, one
   # `key = value` line each. Sizes are rendered as-is, in the CLI's
   # vocabulary (ADR-0022); the parses above only validate them.
   renderDefinition =
@@ -501,7 +501,7 @@ let
       # Forced below so a bad size fails the rebuild, not the first boot.
       _mem = parseMemMib "vms.${name}.mem" vm.mem;
       _disk = parseSizeBytes "vms.${name}.disk" vm.disk;
-      _home = if vm.homeDisk == null then null else parseSizeBytes "vms.${name}.homeDisk" vm.homeDisk;
+      _home = parseSizeBytes "vms.${name}.homeDisk" vm.homeDisk;
     in
     builtins.seq _mem (
       builtins.seq _disk (
@@ -510,7 +510,7 @@ let
           + line "cpus" (toString vm.cpus)
           + line "mem" (tomlString vm.mem)
           + line "disk" (tomlString vm.disk)
-          + lib.optionalString (vm.homeDisk != null) (line "homeDisk" (tomlString vm.homeDisk))
+          + line "homeDisk" (tomlString vm.homeDisk)
           + line "persist" (tomlString vm.persist)
         )
       )

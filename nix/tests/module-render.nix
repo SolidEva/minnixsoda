@@ -12,7 +12,7 @@
 #     crates/common/src/definition.rs pins the Rust side of the same bytes,
 #     so two independent renderers have to keep agreeing. One VM exercises
 #     the ADR-0022 example's full surface, one exercises the defaults
-#     (including the omitted homeDisk), and one exercises `B`/`iB`-suffixed
+#     (homeDisk at its never-null 1G default), and one exercises `B`/`iB`-suffixed
 #     sizes: `storage::parse_size` accepts them, so the module's validation
 #     must too (both unit-stripping branches), rendered as-is;
 #   - providers/<name>.toml is byte-compatible with `ProviderSpec`
@@ -766,13 +766,15 @@ in
             )
             assert machine.succeed(
                 "cat /etc/minnixsoda/vms/agent/definition.toml") == expected_agent
-            # Defaults render as `create` would record them; an unset homeDisk
-            # is omitted, not defaulted in the file.
+            # Defaults render as `create` would record them; homeDisk is never
+            # null (default 1G), so it renders explicitly — the CLI omits it and
+            # applies the same default on read.
             expected_beta = (
                 'name = "beta"\n'
                 'cpus = 2\n'
                 'mem = "2048M"\n'
                 'disk = "8G"\n'
+                'homeDisk = "1G"\n'
                 'persist = "full"\n'
             )
             assert machine.succeed(
