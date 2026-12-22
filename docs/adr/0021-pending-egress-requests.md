@@ -99,7 +99,7 @@ Owned by the supervisor, one table per VM:
   resolving side (control socket) completes it with approve/deny.
 - **Release by rule:** the 1 s sweep also re-checks each entry against the live
   rules and approves any that a rule now covers, whichever way that rule got
-  there: `soda allow`, a profile, a policy edit, or a DNS answer admitting an
+  there: `soda policy allow`, a profile, a policy edit, or a DNS answer admitting an
   address. A request the policy allows must not count down and be refused. The
   check is polled because DNS admissions don't pass through a policy change.
 - **Remembered lookups:** an address request whose remembered name (see the TUI
@@ -202,7 +202,7 @@ The preselected choice is what stops a loop: with a TCP-only rule on a name,
 HTTP/3 asks about UDP 443 on each of its addresses, and the name has to keep
 resolving. So only a `domain` entry with neither ports nor protocol refuses
 lookups. Scope is exact by default, since a guest can ask for subdomains the user
-has never seen, and refusing those silently should be a choice. `soda block` can
+has never seen, and refusing those silently should be a choice. `soda policy block` can
 choose `--subdomains` or `--wildcard`.
 
 **The order is allow rule, then blocklist, then hold.** The check sits in the
@@ -215,13 +215,13 @@ an entry newly covers go away.
 
 An entry therefore can't carve an exception out of a wider allow: next to
 `domain example.com`, an entry for `tracker.example.com` does nothing, and
-`soda block` says so. Exceptions would have to reach evaluation, DNS admission and
+`soda policy block` says so. Exceptions would have to reach evaluation, DNS admission and
 remembered lookups, and are a separate decision.
 
 **Allowing over an entry asks.** An entry a new allow rule overlaps no longer
 decides anything, but would come back into force if that rule were revoked. The
-TUI and `soda allow` ask whether it should go, and it stays unless the answer is
-yes; a `soda allow` with no terminal keeps it and says so. Entries on another port
+TUI and `soda policy allow` ask whether it should go, and it stays unless the answer is
+yes; a `soda policy allow` with no terminal keeps it and says so. Entries on another port
 or protocol aren't overlapped, so a TCP rule doesn't ask about a UDP entry on the
 same name. A profile merge doesn't ask, and a profile can't carry entries.
 
@@ -247,7 +247,7 @@ in `soda logs`:
 | `no access` | A connection to the gateway (ADR-0020) while it is off or not granted |
 
 The Policy panel lists the two sides as **Allowlist** and **Blocklist** under one
-cursor. `d`/Enter revokes a rule (every rule on its target, like `soda revoke`) or
+cursor. `d`/Enter revokes a rule (every rule on its target, like `soda policy revoke`) or
 unblocks one entry (they differ by what they refuse), and the footer says which.
 
 ### Control protocol & events
@@ -378,7 +378,7 @@ unblocks one entry (they differ by what they refuse), and the footer says which.
 - **A deny that only refuses that attempt** — the earlier behaviour. Rejected:
   a request that repeats forever asked forever. Expiry remains for "not now".
 - **Deny rules as a `Rule` kind** — rejected: `rules` is treated as allow-only
-  throughout (`soda revoke`, the sweep's "a rule matched" check, DNS matching), and
+  throughout (`soda policy revoke`, the sweep's "a rule matched" check, DNS matching), and
   an older binary fails to parse an unknown kind but ignores an unknown table.
 - **A blocklist that wins over allow rules** — would allow exceptions, but has to
   reach evaluation, DNS admission and remembered lookups, and a blocked shared CDN

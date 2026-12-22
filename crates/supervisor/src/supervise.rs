@@ -941,7 +941,7 @@ impl GatewayEvents for BroadcastEvents {
 }
 
 /// Release held requests the live rules now cover (ADR-0021), however they came
-/// to: `soda allow`, a profile, a policy edit, or a DNS answer admitting an
+/// to: `soda policy allow`, a profile, a policy edit, or a DNS answer admitting an
 /// address. Polled rather than hooked into `policy_set`, since that last one
 /// never passes through it. Each holder re-checks the rules on its way out, so
 /// a rule removed in between still fails closed.
@@ -1163,11 +1163,11 @@ impl ControlHandler for SupervisorState {
     // rule, updates the file, and pushes the whole new policy via `PolicySet`
     // (see `policy_set`). Keeping one writer avoids file/live split-brain.
     fn allow(&self, _rule: &str) -> Result<(), String> {
-        Err("use `soda allow …` (it edits policy.toml and pushes PolicySet)".to_string())
+        Err("use `soda policy allow …` (it edits policy.toml and pushes PolicySet)".to_string())
     }
 
     fn deny(&self, _rule: &str) -> Result<(), String> {
-        Err("use `soda revoke …` (it edits policy.toml and pushes PolicySet)".to_string())
+        Err("use `soda policy revoke …` (it edits policy.toml and pushes PolicySet)".to_string())
     }
 
     fn stop(&self) {

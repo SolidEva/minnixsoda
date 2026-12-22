@@ -62,7 +62,7 @@ fn exact_scope() -> DomainScope {
 }
 
 impl BlocklistEntry {
-    /// What `soda unblock <spec>` matches: the CIDR or domain name.
+    /// What `soda policy unblock <spec>` matches: the CIDR or domain name.
     pub fn target(&self) -> &str {
         match self {
             BlocklistEntry::Ip { cidr, .. } => cidr,
@@ -536,7 +536,7 @@ pub enum ModelChange {
 }
 
 impl Rule {
-    /// What `soda revoke <spec>` matches: the CIDR, domain or service name.
+    /// What `soda policy revoke <spec>` matches: the CIDR, domain or service name.
     pub fn target(&self) -> &str {
         match self {
             Rule::Ip { cidr, .. } => cidr,
@@ -579,7 +579,7 @@ impl Rule {
 
 /// Header written into a freshly-created `policy.toml`.
 pub const POLICY_HEADER: &str =
-    "# minnixsoda egress policy (deny-by-default). Edit via `soda allow/revoke/block/unblock/policy edit`.\n\
+    "# minnixsoda egress policy (deny-by-default). Edit via `soda policy allow/revoke/block/unblock/edit`.\n\
      # `version` is managed automatically — it bumps on every change.\n";
 
 /// How long [`PolicyFile::lock`] waits for another writer. Writers hold the lock
@@ -1240,7 +1240,7 @@ mod tests {
         assert!(reparsed.rules[0].validate().is_ok());
         assert!(Allowlist::from_policy(&reparsed).is_ok());
 
-        // `soda revoke <name>` removes it like any other rule.
+        // `soda policy revoke <name>` removes it like any other rule.
         assert_eq!(file.remove_matching("example.com"), Ok(1));
     }
 

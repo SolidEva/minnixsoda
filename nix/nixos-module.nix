@@ -675,9 +675,8 @@ let
         if lib.isAttrs vm.nixpkgs && vm.nixpkgs ? outPath then vm.nixpkgs.outPath else toString vm.nixpkgs;
     in
     {
-      "minnixsoda/vms/${name}/definition.toml".source = pkgs.writeText "minnixsoda-definition-${name}.toml" (
-        renderDefinition name vm
-      );
+      "minnixsoda/vms/${name}/definition.toml".source =
+        pkgs.writeText "minnixsoda-definition-${name}.toml" (renderDefinition name vm);
       "minnixsoda/vms/${name}/policy.toml".source = pkgs.writeText "minnixsoda-policy-${name}.toml" (
         renderPolicy name vm providerNames
       );
@@ -1012,7 +1011,7 @@ let
         description = ''
           The VM's egress policy, rendered read-only as the
           base `policy.toml`. the runtime editing verbs
-          (`soda allow`, `policy edit`, TUI approvals, …) are refused with
+          (`soda policy allow`, `policy edit`, TUI approvals, …) are refused with
           a pointer here. An empty policy is a declared
           deny-by-default.
         '';
@@ -1023,7 +1022,7 @@ let
         default = { };
         description = ''
           The inference gateway. `enable` is what `soda gateway enable`
-          plus `soda allow service inference` write for a user VM: it
+          plus `soda policy allow service inference` write for a user VM: it
           renders `[gateway]` and, into policy.rules, the `service` rule
           for `inference` the guest needs to reach it — also when the
           rule is not declared there (a declared one wins; no duplicate

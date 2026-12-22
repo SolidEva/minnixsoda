@@ -9,7 +9,7 @@
 
 Most VMs run one or more coding agents, and each agent needs the same few
 endpoints: Claude Code needs `api.anthropic.com` plus its login hosts, Mistral
-tools need `api.mistral.ai`, and so on. Typing these in with `soda allow` for
+tools need `api.mistral.ai`, and so on. Typing these in with `soda policy allow` for
 every VM is tedious and error-prone, and the resulting `policy.toml` doesn't
 record why a rule is there. The policy must stay auditable: looking at one VM's
 `policy.toml` should show exactly what that VM may reach, and why.
@@ -84,7 +84,7 @@ proto = "tcp"
   unknown profile creates nothing. `create --profiles` on a VM that already has a
   `policy.toml` is an error pointing at `profile add`.
 - `profile add` goes through the same persist-then-push-live path as
-  `soda allow`: version bump, `PolicySet` to a running supervisor.
+  `soda policy allow`: version bump, `PolicySet` to a running supervisor.
 - **Snapshot semantics:** a VM's policy holds copies of the rules. Changing or
   updating a profile later doesn't affect VMs it was already applied to. That's
   what keeps each `policy.toml` a complete, self-contained record.

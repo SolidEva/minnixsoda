@@ -81,6 +81,9 @@ EphemeralAllow { ip, ports?, proto?, expires_at, origin_domain }
 - CLI verbs: `soda allow ip …`, `soda allow domain …`, `soda revoke …`,
   `soda block ip|domain …`, `soda unblock …`, `soda policy show|edit|push`, scoped
   to a VM.
+  *Amended 2026-12-22 ([ADR-0009](0009-cli-and-tui.md)).* The egress verbs now
+  live under the `policy` noun: `soda policy allow|revoke|block|unblock …`
+  (hard cut, no top-level aliases).
 - The CLI writes the persisted policy **and** pushes the new version to the
   running supervisor over the control socket; the supervisor atomically swaps the
   effective policy (copy-on-write; in-flight allowed connections are unaffected,

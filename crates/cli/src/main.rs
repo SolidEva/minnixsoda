@@ -155,29 +155,7 @@ enum Cmd {
     },
     /// list VMs
     Ls,
-    /// add an allow rule to a VM's egress policy
-    Allow {
-        #[command(subcommand)]
-        what: AllowWhat,
-    },
-    /// remove an allow rule from a VM's egress policy
-    Revoke {
-        rule: String,
-        #[arg(long, add = ArgValueCandidates::new(complete::vms))]
-        vm: Option<String>,
-    },
-    /// refuse a destination without asking
-    Block {
-        #[command(subcommand)]
-        what: BlockWhat,
-    },
-    /// remove a destination from a VM's blocklist
-    Unblock {
-        target: String,
-        #[arg(long, add = ArgValueCandidates::new(complete::vms))]
-        vm: Option<String>,
-    },
-    /// show or edit a VM's policy
+    /// show or change a VM's egress policy
     Policy {
         #[command(subcommand)]
         action: PolicyAction,
@@ -304,6 +282,28 @@ enum PolicyAction {
     Show(PolicyTarget),
     Edit(PolicyTarget),
     Push(PolicyTarget),
+    /// add an allow rule to a VM's egress policy
+    Allow {
+        #[command(subcommand)]
+        what: AllowWhat,
+    },
+    /// remove an allow rule from a VM's egress policy
+    Revoke {
+        rule: String,
+        #[arg(long, add = ArgValueCandidates::new(complete::vms))]
+        vm: Option<String>,
+    },
+    /// refuse a destination without asking
+    Block {
+        #[command(subcommand)]
+        what: BlockWhat,
+    },
+    /// remove a destination from a VM's blocklist
+    Unblock {
+        target: String,
+        #[arg(long, add = ArgValueCandidates::new(complete::vms))]
+        vm: Option<String>,
+    },
 }
 
 #[derive(Args)]
@@ -434,10 +434,6 @@ fn main() -> anyhow::Result<()> {
         } => git::git_proxy(&name, &user, &service),
         Cmd::Stop { name } => stop(&name),
         Cmd::Ls => ls(),
-        Cmd::Allow { what } => allow(what),
-        Cmd::Revoke { rule, vm } => revoke(&rule, vm),
-        Cmd::Block { what } => block(what),
-        Cmd::Unblock { target, vm } => unblock(&target, vm),
         Cmd::Policy { action } => policy(action),
         Cmd::Profile { action } => match action {
             ProfileAction::Ls => profile::ls(),
@@ -1104,7 +1100,7 @@ fn push_live(vm: &str, policy: &minnixsoda_common::policy::VmPolicy) -> anyhow::
     })
 }
 
-/// `soda allow ip|domain …` — add a rule (persist + push live).
+/// `soda policy allow ip|domain …` — add a rule (persist + push live).
 fn allow(what: AllowWhat) -> anyhow::Result<()> {
     use minnixsoda_common::policy::{DomainScope, Rule};
     match what {
@@ -1220,7 +1216,7 @@ fn offer_unblock(vm: &str, rule: &minnixsoda_common::policy::Rule) -> anyhow::Re
     }
     // A script can't answer, and the rule it asked for is already in place.
     if !std::io::stdin().is_terminal() {
-        println!("kept them; remove them with `soda unblock`");
+        println!("kept them; remove them with `soda policy unblock`");
         return Ok(());
     }
     if !confirm("remove them from the blocklist?")? {
@@ -1254,7 +1250,7 @@ fn entry_line(entry: &minnixsoda_common::policy::BlocklistEntry) -> String {
     line
 }
 
-/// `soda revoke <rule>` — remove matching rule(s) (persist + push live).
+/// `soda policy revoke <rule>` — remove matching rule(s) (persist + push live).
 fn revoke(rule: &str, vm: Option<String>) -> anyhow::Result<()> {
     let vm = resolve_vm(vm)?;
     apply_edit(&vm, |p| {
@@ -1266,7 +1262,7 @@ fn revoke(rule: &str, vm: Option<String>) -> anyhow::Result<()> {
     })
 }
 
-/// `soda block ip|domain …` — add a blocklist entry (persist + push live).
+/// `soda policy block ip|domain …` — add a blocklist entry (persist + push live).
 fn block(what: BlockWhat) -> anyhow::Result<()> {
     use minnixsoda_common::blocklist::overridden_by;
     use minnixsoda_common::policy::{BlocklistEntry, DomainScope};
@@ -1317,8 +1313,8 @@ fn block(what: BlockWhat) -> anyhow::Result<()> {
     })
 }
 
-/// `soda unblock <target>` — remove matching blocklist entries (persist + push
-/// live).
+/// `soda policy unblock <target>` — remove matching blocklist entries
+/// (persist + push live).
 fn unblock(target: &str, vm: Option<String>) -> anyhow::Result<()> {
     let vm = resolve_vm(vm)?;
     apply_edit(&vm, |p| {
@@ -1356,12 +1352,16 @@ fn profile_add(names: &[String], vm: Option<String>) -> anyhow::Result<()> {
     })
 }
 
-/// `soda policy show|edit|push`.
+/// `soda policy show|edit|push|allow|revoke|block|unblock`.
 fn policy(action: PolicyAction) -> anyhow::Result<()> {
     match action {
         PolicyAction::Show(t) => policy_show(resolve_vm(t.vm)?),
         PolicyAction::Edit(t) => policy_edit(resolve_vm(t.vm)?),
         PolicyAction::Push(t) => policy_push(resolve_vm(t.vm)?),
+        PolicyAction::Allow { what } => allow(what),
+        PolicyAction::Revoke { rule, vm } => revoke(&rule, vm),
+        PolicyAction::Block { what } => block(what),
+        PolicyAction::Unblock { target, vm } => unblock(&target, vm),
     }
 }
 
@@ -1790,7 +1790,7 @@ mod tests {
     fn allow_domain_takes_ports_and_a_known_proto() {
         let parse = |args: &[&str]| {
             Cli::try_parse_from(
-                ["soda", "allow", "domain", "example.com"]
+                ["soda", "policy", "allow", "domain", "example.com"]
                     .iter()
                     .chain(args),
             )
@@ -1798,6 +1798,43 @@ mod tests {
         assert!(parse(&["--ports", "80,443", "--proto", "tcp"]).is_ok());
         assert!(parse(&["--proto", "udp", "--exact"]).is_ok());
         assert!(parse(&["--proto", "icmp"]).is_err());
+    }
+
+    #[test]
+    fn egress_verbs_live_under_policy() {
+        // The regrouped spellings parse …
+        assert!(Cli::try_parse_from([
+            "soda",
+            "policy",
+            "allow",
+            "ip",
+            "10.0.0.0/8",
+            "--vm",
+            "web"
+        ])
+        .is_ok());
+        assert!(Cli::try_parse_from(["soda", "policy", "revoke", "x", "--vm", "web"]).is_ok());
+        assert!(Cli::try_parse_from(["soda", "policy", "unblock", "x", "--vm", "web"]).is_ok());
+        assert!(Cli::try_parse_from([
+            "soda",
+            "policy",
+            "block",
+            "domain",
+            "x",
+            "--wildcard",
+            "--vm",
+            "web"
+        ])
+        .is_ok());
+        // … and the old top-level ones are gone (hard cut, no aliases).
+        for old in [
+            ["soda", "allow", "ip", "10.0.0.0/8"].as_slice(),
+            ["soda", "revoke", "x"].as_slice(),
+            ["soda", "block", "ip", "10.0.0.0/8"].as_slice(),
+            ["soda", "unblock", "x"].as_slice(),
+        ] {
+            assert!(Cli::try_parse_from(old).is_err(), "{old:?}");
+        }
     }
 
     #[test]

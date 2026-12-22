@@ -413,8 +413,8 @@ soda quota grant <alias> <tokens> [--vm <vm>]   # e.g. 2M
 soda quota unlimited [<alias>] [--vm <vm>]      # no alias: the whole VM
 soda quota limited [<alias>] [--vm <vm>]
 soda gateway enable|disable [--vm <vm>]   # the [gateway] section
-soda allow service inference [--vm <vm>]  # the access rule
-soda revoke inference [--vm <vm>]         # removes the access rule
+soda policy allow service inference [--vm <vm>]  # the access rule
+soda policy revoke inference [--vm <vm>]         # removes the access rule
 ```
 
 - An **Inference tab** in the existing per-VM `soda tui` (ADR-0009), next to

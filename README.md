@@ -465,7 +465,7 @@ Then, for a VM:
 
 ```sh
 $ soda gateway enable --vm examplevm
-$ soda allow service inference --vm examplevm        # lets the guest reach it
+$ soda policy allow service inference --vm examplevm  # lets the guest reach it
 $ soda model add zai-glm-5-3 mistral/zai-glm-5-3 --vm examplevm
 $ soda quota grant zai-glm-5-3 --vm examplevm 100k # or: soda quota unlimited big
 $ soda quota show --vm examplevm

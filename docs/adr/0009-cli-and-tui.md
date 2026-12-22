@@ -29,17 +29,21 @@ that `subscribe`s to a VM's event stream and renders it live.
 
 ### CLI surface (initial)
 
+*Amended 2026-12-22.* The egress verbs moved under `policy` — a hard cut,
+no top-level aliases: `soda allow|revoke|block|unblock …` became
+`soda policy allow|revoke|block|unblock …`, joining `show|edit|push`.
+
 ```
 soda create <vm> [--cpus N --mem M --disk SIZE]
 soda start <vm> [--foreground]
 soda stop <vm>
 soda ls
-soda allow ip <cidr> [--ports …] [--vm <vm>]
-soda allow domain <name> [--exact|--wildcard] [--vm <vm>]
-soda revoke <rule>
-soda block ip <cidr> [--ports …] [--proto …] [--vm <vm>]
-soda block domain <name> [--subdomains|--wildcard] [--ports …] [--proto …] [--vm <vm>]
-soda unblock <target> [--vm <vm>]
+soda policy allow ip <cidr> [--ports …] [--vm <vm>]
+soda policy allow domain <name> [--exact|--wildcard] [--vm <vm>]
+soda policy revoke <rule>
+soda policy block ip <cidr> [--ports …] [--proto …] [--vm <vm>]
+soda policy block domain <name> [--subdomains|--wildcard] [--ports …] [--proto …] [--vm <vm>]
+soda policy unblock <target> [--vm <vm>]
 soda policy show|edit|push
 soda tui <vm>          # live monitor
 soda logs <vm>

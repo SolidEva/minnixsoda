@@ -23,7 +23,7 @@
 # The policy subtests pin ADR-0022's "for now" rules with real egress
 # probes against a listener on the machine itself: the guest may reach the
 # allowed port and not the blocklisted one; the runtime editing verbs
-# (`soda allow`, `policy edit`) are refused with a pointer at
+# (`soda policy allow`, `policy edit`) are refused with a pointer at
 # `minnixsoda.vms.agent.policy`; a poison `policy.toml` written into the data
 # dir is not consulted (a restart keeps enforcing the definition); and a
 # host-config policy change reaches a running VM only via `soda policy
@@ -383,7 +383,7 @@ in
         assert "# live: not running" in shown, shown
 
     with subtest("runtime policy edits are refused, pointing at the host config"):
-        out = machine.fail("sb allow ip 10.9.9.9 --vm agent 2>&1")
+        out = machine.fail("sb policy allow ip 10.9.9.9 --vm agent 2>&1")
         assert "is declared in the host config" in out, out
         assert "minnixsoda.vms.agent.policy" in out, out
         # Refused before any write: no data-dir policy appears.

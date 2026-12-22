@@ -31,7 +31,7 @@
 //! (`Tab` switches panels, `↑`/`↓` move it), and `a`/`Enter` allows the
 //! highlighted **blocked** destination — an egress `BLOCK` becomes an `ip` allow
 //! of its proto and dst:port on the spot, a DNS `REFUSED` opens a popup asking
-//! what its name should grant (ADR-0021). Like `soda allow`, that edits `policy.toml` and pushes
+//! what its name should grant (ADR-0021). Like `soda policy allow`, that edits `policy.toml` and pushes
 //! the whole new policy via `PolicySet` (the supervisor rejects raw single-rule edits so the
 //! CLI stays the sole writer of `policy.toml`); the result shows in the footer.
 //! While a row is held the panel is frozen on it: new events land below the
@@ -1655,7 +1655,7 @@ async fn fetch_policy(vm: &str) -> Option<VmPolicy> {
 
 /// Apply a quick-action: add `target` to `vm`'s persisted policy, validate,
 /// version-bump, save `policy.toml`, and push the whole new policy live via
-/// `PolicySet` — the same edit-then-push path as `soda allow`, so the file and
+/// `PolicySet` — the same edit-then-push path as `soda policy allow`, so the file and
 /// the live allowlist never split-brain. Returns the new policy (so the panel can
 /// refresh without a round trip) and a human summary. An add that duplicates an
 /// existing rule writes nothing and bumps no version, but still pushes: a rule in
@@ -1792,7 +1792,7 @@ async fn push_policy(vm: &str, policy: &VmPolicy) -> anyhow::Result<()> {
 /// Apply a revoke quick-action: remove every rule matching `spec` from
 /// `vm`'s persisted policy, validate, version-bump, save `policy.toml`, and push
 /// the whole new policy live via `PolicySet` — the same edit-then-push path as
-/// `soda revoke`, so the file and the live allowlist never split-brain (the live
+/// `soda policy revoke`, so the file and the live allowlist never split-brain (the live
 /// swap also purges a removed domain's ephemerals). Returns the new policy
 /// (so the panel refreshes without a round trip) and a human summary. A `spec`
 /// that matches nothing short-circuits with no version bump.
@@ -1853,7 +1853,7 @@ async fn fetch_requests(vm: &str) -> Option<Vec<PendingRequest>> {
 }
 
 /// Approve a request (ADR-0021): first add the persistent allowlist rule `target`
-/// describes (the same quick-allow path as `soda allow` — approve *is* a rule, so
+/// describes (the same quick-allow path as `soda policy allow` — approve *is* a rule, so
 /// the held flow proceeds through the normal allow path), then resolve the parked
 /// request over the control socket. Resolving an id that expired in between is
 /// `Ok` (idempotent), so this first checks the request is still pending: a stale

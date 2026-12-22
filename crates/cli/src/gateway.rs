@@ -2,7 +2,7 @@
 //! `soda model` and `soda quota`.
 //!
 //! Gateway settings and model aliases are policy, so they go through the same
-//! persist-then-push path as `soda allow` ([`crate::apply_edit`]). Token
+//! persist-then-push path as `soda policy allow` ([`crate::apply_edit`]). Token
 //! grants are not policy: they are appended to the VM's quota ledger, and a
 //! running supervisor is told to re-read it.
 
@@ -20,7 +20,7 @@ use crate::{apply_edit, complete, is_not_running, resolve_vm, rt};
 
 #[derive(Subcommand)]
 pub enum GatewayAction {
-    /// switch the gateway on (access also needs `soda allow service inference`)
+    /// switch the gateway on (access also needs `soda policy allow service inference`)
     Enable {
         #[arg(long, add = ArgValueCandidates::new(complete::vms))]
         vm: Option<String>,
@@ -182,7 +182,7 @@ pub fn gateway(action: GatewayAction) -> anyhow::Result<()> {
         let policy = file.policy().map_err(|e| anyhow::anyhow!(e))?;
         if enable && !policy.allows_service(minnixsoda_common::policy::INFERENCE_SERVICE) {
             println!(
-                "note: the guest can't reach it yet; grant access with `soda allow service inference --vm {vm}`"
+                "note: the guest can't reach it yet; grant access with `soda policy allow service inference --vm {vm}`"
             );
         }
         Ok(Some(format!(
