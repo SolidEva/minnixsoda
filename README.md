@@ -1,6 +1,6 @@
 # minnixsoda
 
-![minnixsoda](./docs/assets/readme_header.png)
+![minnixsoda](./assets/logo.png)
 
 microVMs for agents, analyses and experiments powered by NixOS
 
