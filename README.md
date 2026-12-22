@@ -227,7 +227,7 @@ Start your VM
 ❱ soda start examplevm --net
 starting VM 'examplevm' in the background…
   …still starting (building the guest can take a while on first run)
-VM 'testvm' is up (supervisor pid 144803, 16s).
+VM 'examplevm' is up (supervisor pid 144803, 16s).
   ssh:  soda ssh examplevm
   stop: soda stop examplevm
   log:  /run/user/1000/minnixsoda/examplevm/supervisor.log
