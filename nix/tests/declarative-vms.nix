@@ -9,7 +9,7 @@
 # poison that switches the gateway on is ignored like the egress half:
 #
 #   1. the machine declares a VM via the module, run here as `alice`;
-#   2. `soda ls` shows it before any start (declared-never-started) — for
+#   2. `soda ls` shows it before any start (declared) — for
 #      every user on the host, not just alice: a declaration is host-wide;
 #   3. `soda create` refuses the name, pointing at the definition;
 #   4. `soda start --net` as alice materializes the data dir (meta.toml,
@@ -396,7 +396,7 @@ in
         # The row carries the definition's shape (host config is
         # authoritative), and there is no state to probe yet.
         assert row[1:5] == ["1", "1024M", "1G", "full"], listing
-        assert row[5] == "declared-never-started", listing
+        assert row[5] == "declared", listing
         assert " ".join(row[6:]) == "never started", listing
 
     with subtest("a declared VM lists for every user, not just alice"):
@@ -406,7 +406,7 @@ in
         rows = [l.split() for l in listing.splitlines()[1:]]
         row = next(r for r in rows if r[0] == VM)
         assert row[1:5] == ["1", "1024M", "1G", "full"], listing
-        assert row[5] == "declared-never-started", listing
+        assert row[5] == "declared", listing
         assert " ".join(row[6:]) == "never started", listing
 
     with subtest("create refuses a declared name, pointing at the definition"):
@@ -615,7 +615,7 @@ in
         machine.succeed(f"test -f {DEF}/definition.toml")
         # Back to never-started in the listing — the declaration survives.
         listing, row = ls_row()
-        assert row[5] == "declared-never-started", listing
+        assert row[5] == "declared", listing
         assert " ".join(row[6:]) == "never started", listing
 
     with subtest("the next start re-materializes the VM from the definition"):

@@ -429,8 +429,7 @@ impl ListedVm {
     pub fn source_label(&self) -> &'static str {
         match self.provenance {
             Provenance::User => "user",
-            Provenance::Declared if self.has_state => "declared",
-            Provenance::Declared => "declared-never-started",
+            Provenance::Declared => "declared",
         }
     }
 }
@@ -808,7 +807,7 @@ mod tests {
         let [agent] = rows.as_slice() else {
             panic!("expected one row, got {rows:?}");
         };
-        assert_eq!(agent.source_label(), "declared-never-started");
+        assert_eq!(agent.source_label(), "declared");
         assert!(!agent.has_state);
         // The definition still carries the shape, so the row is complete.
         assert_eq!(agent.cpus, 12);
