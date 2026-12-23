@@ -8,8 +8,8 @@
 ## Context
 
 Most VMs run one or more coding agents, and each agent needs the same few
-endpoints: Claude Code needs `api.anthropic.com` plus its login hosts, Mistral
-tools need `api.mistral.ai`, and so on. Typing these in with `soda policy allow` for
+endpoints: a coding agent needs its API host plus its login hosts, and so on.
+Typing these in with `soda policy allow` for
 every VM is tedious and error-prone, and the resulting `policy.toml` doesn't
 record why a rule is there. The policy must stay auditable: looking at one VM's
 `policy.toml` should show exactly what that VM may reach, and why.
@@ -57,11 +57,9 @@ proto = "tcp"
 ### Vendor profiles
 
 - Shipped in the repo's `profiles/` and embedded into the binary
-  (`include_str!`, like the guest input of ADR-0012): `claudecode`, `github`,
-  `mistral`, `nixpkgs`, `openai`. The agent profiles allow only exact hosts on
-  `tcp:443`; optional telemetry, error reporting and auto-updaters are left out.
-  `github` and `nixpkgs` allow their hosts and subdomains on any port (for
-  `github`, that lets git over SSH work too).
+  (`include_str!`, like the guest input of ADR-0012): `github`, `nixpkgs`,
+  `openai`. `github` and `nixpkgs` allow their hosts and subdomains on any port
+  (for `github`, that lets git over SSH work too).
 - **minnixsoda owns these files.** Before any command that reads profiles, a vendor
   file that is missing or differs from the shipped copy is rewritten atomically,
   and a warning is printed if local changes were discarded. Each file's header
@@ -114,7 +112,7 @@ reserved names (`guest`, `profiles`, `providers`, `dotfiles`) are free to use.
 ### CLI
 
 ```
-soda create <vm> --profiles claudecode,mistral
+soda create <vm> --profiles github,nixpkgs
 soda profile ls
 soda profile show <name>
 soda profile add <name>[,<name>…] [--vm <vm>]

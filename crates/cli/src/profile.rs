@@ -14,24 +14,10 @@ use minnixsoda_common::profile::{self, Profile};
 /// The shipped profiles, embedded from the repo's `profiles/`.
 const VENDOR: &[(&str, &str)] = &[
     (
-        "claudecode",
-        include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../profiles/claudecode.toml"
-        )),
-    ),
-    (
         "github",
         include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../profiles/github.toml"
-        )),
-    ),
-    (
-        "mistral",
-        include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../profiles/mistral.toml"
         )),
     ),
     (

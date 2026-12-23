@@ -840,6 +840,87 @@ dependencies = [
 ]
 
 [[package]]
+name = "minnixsoda-cli"
+version = "0.0.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "clap_complete",
+ "minnixsoda-common",
+ "minnixsoda-gateway",
+ "minnixsoda-supervisor",
+ "nix",
+ "ratatui",
+ "serde_json",
+ "tokio",
+ "toml",
+]
+
+[[package]]
+name = "minnixsoda-common"
+version = "0.0.0"
+dependencies = [
+ "nix",
+ "serde",
+ "serde_json",
+ "tokio",
+ "toml",
+ "toml_edit",
+]
+
+[[package]]
+name = "minnixsoda-dns"
+version = "0.0.0"
+dependencies = [
+ "anyhow",
+ "minnixsoda-common",
+ "tokio",
+]
+
+[[package]]
+name = "minnixsoda-gateway"
+version = "0.0.0"
+dependencies = [
+ "bytes",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "minnixsoda-common",
+ "reqwest",
+ "serde_json",
+ "tokio",
+ "toml",
+]
+
+[[package]]
+name = "minnixsoda-proxy"
+version = "0.0.0"
+dependencies = [
+ "anyhow",
+ "minnixsoda-common",
+ "nix",
+ "socket2 0.5.10",
+ "tokio",
+]
+
+[[package]]
+name = "minnixsoda-supervisor"
+version = "0.0.0"
+dependencies = [
+ "anyhow",
+ "minnixsoda-common",
+ "minnixsoda-dns",
+ "minnixsoda-gateway",
+ "minnixsoda-proxy",
+ "nix",
+ "serde",
+ "serde_json",
+ "socket2 0.5.10",
+ "tokio",
+ "toml",
+]
+
+[[package]]
 name = "mio"
 version = "1.2.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1365,87 +1446,6 @@ checksum = "c3d1e2c7f27f8d4cb10542a02c49005dbd6e93095799d6f3be745fae9f8fedd4"
 dependencies = [
  "libc",
  "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "minnixsoda-cli"
-version = "0.0.0"
-dependencies = [
- "anyhow",
- "clap",
- "clap_complete",
- "nix",
- "ratatui",
- "serde_json",
- "minnixsoda-common",
- "minnixsoda-gateway",
- "minnixsoda-supervisor",
- "tokio",
- "toml",
-]
-
-[[package]]
-name = "minnixsoda-common"
-version = "0.0.0"
-dependencies = [
- "nix",
- "serde",
- "serde_json",
- "tokio",
- "toml",
- "toml_edit",
-]
-
-[[package]]
-name = "minnixsoda-dns"
-version = "0.0.0"
-dependencies = [
- "anyhow",
- "minnixsoda-common",
- "tokio",
-]
-
-[[package]]
-name = "minnixsoda-gateway"
-version = "0.0.0"
-dependencies = [
- "bytes",
- "http-body-util",
- "hyper",
- "hyper-util",
- "reqwest",
- "serde_json",
- "minnixsoda-common",
- "tokio",
- "toml",
-]
-
-[[package]]
-name = "minnixsoda-proxy"
-version = "0.0.0"
-dependencies = [
- "anyhow",
- "nix",
- "socket2 0.5.10",
- "minnixsoda-common",
- "tokio",
-]
-
-[[package]]
-name = "minnixsoda-supervisor"
-version = "0.0.0"
-dependencies = [
- "anyhow",
- "nix",
- "serde",
- "serde_json",
- "socket2 0.5.10",
- "minnixsoda-common",
- "minnixsoda-dns",
- "minnixsoda-gateway",
- "minnixsoda-proxy",
- "tokio",
- "toml",
 ]
 
 [[package]]
