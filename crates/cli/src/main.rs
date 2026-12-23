@@ -105,6 +105,9 @@ enum Cmd {
         /// extra rsync exclude pattern (repeatable; applies both ways)
         #[arg(long = "exclude")]
         excludes: Vec<String>,
+        /// sync despite the cwd's .gitignore rules
+        #[arg(long = "dont-use-gitignore")]
+        dont_use_gitignore: bool,
     },
     /// pull a running VM's work dir into the host cwd
     SyncHost {
@@ -121,6 +124,9 @@ enum Cmd {
         /// What to pull, instead of asking after the dry-run summary.
         #[arg(long, value_enum)]
         mode: Option<sync::Mode>,
+        /// pull despite the cwd's .gitignore rules
+        #[arg(long = "dont-use-gitignore")]
+        dont_use_gitignore: bool,
     },
     /// configure the VM `name` as a git remote in the cwd's repo
     GitRemote {
@@ -397,12 +403,14 @@ fn main() -> anyhow::Result<()> {
             name,
             user,
             excludes,
+            dont_use_gitignore,
         } => sync::sync_vm(&sync::SyncArgs {
             vm: name,
             user,
             excludes,
             sync_git: false,
             mode: None,
+            no_gitignore: dont_use_gitignore,
         }),
         Cmd::SyncHost {
             name,
@@ -410,12 +418,14 @@ fn main() -> anyhow::Result<()> {
             excludes,
             sync_git,
             mode,
+            dont_use_gitignore,
         } => sync::sync_host(&sync::SyncArgs {
             vm: name,
             user,
             excludes,
             sync_git,
             mode,
+            no_gitignore: dont_use_gitignore,
         }),
         Cmd::GitRemote {
             name,

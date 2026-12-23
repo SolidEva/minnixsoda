@@ -356,6 +356,11 @@ You may use tab-completion for `soda cp`.
 Pay attention when using `rsync` to sync a `git` repository it may contain
 hostile [git hooks](https://git-scm.com/book/en/v2/Customizing-Git-Git-Hooks).
 
+`soda sync-vm` and `soda sync-host` both skip files your `.gitignore`
+matches, in both directions. The rules are always read from the host side — a
+pull is filtered by your host `.gitignore`, by design. Use
+`--dont-use-gitignore` to sync them anyway.
+
 ### syncing projects with git
 
 For this, first set up a new remote that points to the VM using a `soda` helper.
