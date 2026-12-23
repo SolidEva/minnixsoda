@@ -567,7 +567,7 @@ let
   # `<definitions root>/vms/<name>/definition.toml` — byte-compatible with
   # `VmDefinition`'s serde serialization (crates/common/src/definition.rs),
   # whose roundtrip test pins the same bytes from the Rust side: field order
-  # name, cpus, mem, disk, homeDisk, persist, one
+  # name, cpus, mem, disk, homeDisk, persist, allowRuntimeOverlays, one
   # `key = value` line each. Sizes are rendered as-is, in the CLI's
   # vocabulary (ADR-0022); the parses above only validate them.
   renderDefinition =
@@ -588,6 +588,7 @@ let
           + line "disk" (tomlString vm.disk)
           + line "homeDisk" (tomlString vm.homeDisk)
           + line "persist" (tomlString vm.persist)
+          + line "allowRuntimeOverlays" (lib.boolToString vm.policy.allowRuntimeOverlays)
         )
       )
     );
@@ -951,10 +952,12 @@ let
   # declared VM — an unset `policy` is a declared deny-by-default, not a
   # missing file — with a header saying where it comes from, the same
   # provenance convention `PolicyFile` writes for profile merges
-  # (ADR-0015). Read-only like everything under the definitions root: the
-  # runtime editing verbs are refused for a declared VM, `nixos-rebuild
-  # switch` swaps this file, and `soda policy push` applies it to a
-  # running VM.
+  # (ADR-0015). Read-only like everything under the definitions root: with
+  # `policy.allowRuntimeOverlays = false` the runtime editing verbs are
+  # refused for the VM, with it true they land in an additive data-dir
+  # overlay and the effective policy is base ∪ overlay.
+  # `nixos-rebuild switch` swaps this file, and `soda policy push` applies
+  # it to a running VM.
   renderPolicy =
     name: vm: providerNames:
     let
@@ -1003,9 +1006,10 @@ let
         # minnixsoda egress policy for a VM declared in the host config (ADR-0022),
         # rendered from minnixsoda.vms.${name}.policy — deny-by-default (ADR-0006).
         # Read-only: a symlink into the host's store. Runtime policy edits
-        # are not available for declared VMs yet; `nixos-rebuild switch`
-        # swaps this file, and `soda policy push --vm ${name}` applies it
-        # to a running VM.
+        # land in an additive overlay only when
+        # minnixsoda.vms.${name}.policy.allowRuntimeOverlays is true;
+        # `nixos-rebuild switch` swaps this file, and `soda policy push --vm ${name}`
+        # applies it to a running VM.
       ''
       + "version = ${toString (policyVersion body)}\n"
       + body
@@ -1091,10 +1095,10 @@ let
         default = { };
         description = ''
           The VM's egress policy, rendered read-only as the
-          base `policy.toml`. the runtime editing verbs
-          (`soda policy allow`, `policy edit`, TUI approvals, …) are refused with
-          a pointer here. An empty policy is a declared
-          deny-by-default.
+          base `policy.toml`. With
+          `policy.allowRuntimeOverlays = false` (the default)
+          policy addtions at runtime are disallowed.
+          An empty policy is a deny-by-default.
         '';
       };
 
@@ -1224,6 +1228,20 @@ let
 
   policyOptions = {
     options = {
+      allowRuntimeOverlays = lib.mkOption {
+        type = lib.types.bool;
+        default = false;
+        description = ''
+          `soda tui <vm>` (or the `soda policy` subcommands) can be used
+          to add new rules to the vms egress policy by adding to an overlay in the users data dir
+          (`~/.local/share/minnixsoda/<vm>/policy.toml`). The effective policy
+          is the union of the base & overlay. The overlay cannot remove rules in the base policy.
+          `soda policy show` prints the base and the overlay.
+
+          Changing this setting requires a vm restart.
+        '';
+      };
+
       profiles = lib.mkOption {
         type = lib.types.attrsOf lib.types.bool;
         default = { };

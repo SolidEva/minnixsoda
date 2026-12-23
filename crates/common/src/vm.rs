@@ -857,6 +857,7 @@ mod tests {
             disk: "8G".to_string(),
             home_disk: Some("1G".to_string()),
             persist: Persist::Home,
+            allow_runtime_overlays: false,
         }
     }
 

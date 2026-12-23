@@ -45,7 +45,7 @@ use std::time::Duration;
 use minnixsoda_common::allowlist::{Allowlist, Proto, SharedAllowlist};
 use minnixsoda_common::blocklist::Blocklist;
 use minnixsoda_common::event::Event;
-use minnixsoda_common::policy::VmPolicy;
+use minnixsoda_common::policy::{PolicyMode, VmPolicy};
 use minnixsoda_common::vm::{LaunchDisks, Persist, VmMeta};
 use minnixsoda_common::{paths, storage};
 
@@ -131,6 +131,14 @@ pub struct LaunchPlan {
     pub udp_tproxy_addr: SocketAddr,
     /// The VM's egress policy (static rules + limits).
     pub policy: VmPolicy,
+    /// How `policy` composes and whether runtime policy edits may push to
+    /// this VM (ADR-0022): the **start-time snapshot** of the overlay
+    /// stance — a declared VM takes it from its definition at `build`, and
+    /// it never changes for the life of the run, so a host-config flip is
+    /// picked up only by a stop/start. Reported over the control socket so
+    /// the CLI's runtime verbs gate and compose on the snapshot, not on
+    /// whatever the definition says mid-run.
+    pub policy_mode: PolicyMode,
     /// Upstream DNS servers the resolver forwards allowed names to (host netns).
     pub upstreams: Vec<SocketAddr>,
     /// The host-loopback port of this VM's SSH forward, from its `meta.toml`
@@ -158,7 +166,13 @@ impl LaunchPlan {
 
         let host_ssh_port = meta.ssh_port;
 
-        let policy = VmPolicy::load(name).map_err(|e| anyhow::anyhow!("reading policy: {e}"))?;
+        // The overlay stance is sealed here (ADR-0022): a running VM composes
+        // — and accepts runtime edits — per the definition it started from,
+        // and a host-config flip reaches it only via a stop/start.
+        let policy_mode = minnixsoda_common::policy::policy_mode(name)
+            .map_err(|e| anyhow::anyhow!("reading the definition of '{name}': {e}"))?;
+        let policy = VmPolicy::load_with(name, policy_mode)
+            .map_err(|e| anyhow::anyhow!("reading policy: {e}"))?;
         let upstreams = FilteringResolver::upstreams_from_resolv_conf().unwrap_or_default();
 
         println!("building guest for '{name}' (nix-build mkGuest)…");
@@ -186,6 +200,7 @@ impl LaunchPlan {
             config_img,
             disks,
             policy,
+            policy_mode,
             upstreams,
             host_ssh_port,
         ))
@@ -201,6 +216,7 @@ impl LaunchPlan {
         config_img: Option<PathBuf>,
         disks: LaunchDisks,
         policy: VmPolicy,
+        policy_mode: PolicyMode,
         upstreams: Vec<SocketAddr>,
         host_ssh_port: u16,
     ) -> LaunchPlan {
@@ -248,6 +264,7 @@ impl LaunchPlan {
             tproxy_addr: SocketAddr::from((Ipv4Addr::UNSPECIFIED, PROXY_TCP_PORT)),
             udp_tproxy_addr: SocketAddr::from((Ipv4Addr::UNSPECIFIED, PROXY_UDP_PORT)),
             policy,
+            policy_mode,
             upstreams,
             host_ssh_port,
         }
@@ -773,9 +790,15 @@ async fn serve(
     // fail-closed-critical: losing the management socket costs observability and
     // control but cannot open egress, so its exit does not tear the guest down.
     let state = Arc::new(
-        SupervisorState::new(plan.policy.clone(), allowlist.clone(), domains, events_tx)
-            .with_gateway(gateway, local_names)
-            .with_pending(pending),
+        SupervisorState::new(
+            plan.policy.clone(),
+            plan.policy_mode,
+            allowlist.clone(),
+            domains,
+            events_tx,
+        )
+        .with_gateway(gateway, local_names)
+        .with_pending(pending),
     );
     let control = ControlServer::bind(&plan.name, state.clone())?;
     tokio::spawn(control.serve());
@@ -1030,6 +1053,11 @@ fn sync_gateway_name(names: &LocalNames, reachable: bool) {
 /// The live VM runtime state the control socket ([`ControlHandler`]) operates on.
 pub struct SupervisorState {
     policy: Mutex<VmPolicy>,
+    /// How this VM's policy composes (ADR-0022): the start-time snapshot —
+    /// `status` reports it so the CLI's runtime verbs can gate on what the
+    /// *running* VM accepts, not on a definition a host rebuild may have
+    /// flipped mid-run.
+    policy_mode: PolicyMode,
     allowlist: SharedAllowlist,
     domains: SharedDomainAllowlist,
     events: broadcast::Sender<Event>,
@@ -1046,12 +1074,14 @@ pub struct SupervisorState {
 impl SupervisorState {
     pub fn new(
         policy: VmPolicy,
+        policy_mode: PolicyMode,
         allowlist: SharedAllowlist,
         domains: SharedDomainAllowlist,
         events: broadcast::Sender<Event>,
     ) -> Self {
         Self {
             policy: Mutex::new(policy),
+            policy_mode,
             allowlist,
             domains,
             events,
@@ -1090,11 +1120,12 @@ impl SupervisorState {
 }
 
 impl ControlHandler for SupervisorState {
-    fn status(&self) -> (String, u32) {
-        (
-            "running".to_string(),
-            self.policy.lock().map(|p| p.version).unwrap_or(0),
-        )
+    fn status(&self) -> minnixsoda_common::protocol::VmStatus {
+        minnixsoda_common::protocol::VmStatus {
+            state: "running".to_string(),
+            policy_version: self.policy.lock().map(|p| p.version).unwrap_or(0),
+            policy_mode: self.policy_mode,
+        }
     }
 
     fn policy_get(&self) -> VmPolicy {
@@ -1236,6 +1267,7 @@ mod tests {
             None,
             LaunchDisks::default(),
             VmPolicy::default(),
+            PolicyMode::User,
             vec![],
             3522,
         );
@@ -1265,6 +1297,9 @@ mod tests {
             Some(crate::ssh_forward::PASST_SSH_PORT)
         );
         assert_eq!(plan.host_ssh_port, 3522);
+        // The stance the plan sealed at build is the one the control socket
+        // reports (ADR-0022).
+        assert_eq!(plan.policy_mode, PolicyMode::User);
     }
 
     #[test]
@@ -1282,14 +1317,16 @@ mod tests {
                 version: 3,
                 ..VmPolicy::default()
             },
+            PolicyMode::User,
             al,
             empty_domains(),
             tx,
         );
 
-        let (s, v) = state.status();
-        assert_eq!(s, "running");
-        assert_eq!(v, 3);
+        let status = state.status();
+        assert_eq!(status.state, "running");
+        assert_eq!(status.policy_version, 3);
+        assert_eq!(status.policy_mode, PolicyMode::User);
 
         // stop() before stopped() is awaited must still resolve (notify_one permit).
         state.stop();
@@ -1307,8 +1344,14 @@ mod tests {
         let (tx, _rx) = broadcast::channel(4);
         let al = shared(Allowlist::from_policy(&VmPolicy::default()).unwrap());
         let pending = minnixsoda_common::request::shared();
-        let state = SupervisorState::new(VmPolicy::default(), al, empty_domains(), tx)
-            .with_pending(pending.clone());
+        let state = SupervisorState::new(
+            VmPolicy::default(),
+            PolicyMode::User,
+            al,
+            empty_domains(),
+            tx,
+        )
+        .with_pending(pending.clone());
 
         assert!(state.request_list().is_empty());
         let (info, mut rx) = pending.hold("dns", "maybe.test", None);
@@ -1328,6 +1371,7 @@ mod tests {
         let (tx2, _rx2) = broadcast::channel(4);
         let bare = SupervisorState::new(
             VmPolicy::default(),
+            PolicyMode::User,
             shared(Allowlist::from_policy(&VmPolicy::default()).unwrap()),
             empty_domains(),
             tx2,
@@ -1483,7 +1527,13 @@ mod tests {
     fn policy_set_rebuilds_allowlist_and_rejects_bad() {
         let (tx, _rx) = broadcast::channel(4);
         let al = shared(Allowlist::from_policy(&VmPolicy::default()).unwrap());
-        let state = SupervisorState::new(VmPolicy::default(), al.clone(), empty_domains(), tx);
+        let state = SupervisorState::new(
+            VmPolicy::default(),
+            PolicyMode::User,
+            al.clone(),
+            empty_domains(),
+            tx,
+        );
 
         // Valid update takes effect and is reflected by policy_get.
         let good = VmPolicy {
@@ -1520,8 +1570,14 @@ mod tests {
         let (tx, _rx) = broadcast::channel(4);
         let al = shared(Allowlist::from_policy(&VmPolicy::default()).unwrap());
         let pending = minnixsoda_common::request::shared();
-        let state = SupervisorState::new(VmPolicy::default(), al.clone(), empty_domains(), tx)
-            .with_pending(pending.clone());
+        let state = SupervisorState::new(
+            VmPolicy::default(),
+            PolicyMode::User,
+            al.clone(),
+            empty_domains(),
+            tx,
+        )
+        .with_pending(pending.clone());
         let entry = |cidr: &str| BlocklistEntry::Ip {
             cidr: cidr.into(),
             ports: None,
@@ -1619,8 +1675,14 @@ mod tests {
         let names = LocalNames::default();
         let (tx, _rx) = broadcast::channel(4);
         let al = shared(Allowlist::from_policy(&VmPolicy::default()).unwrap());
-        let state = SupervisorState::new(VmPolicy::default(), al, empty_domains(), tx)
-            .with_gateway(Some(gateway.clone()), names.clone());
+        let state = SupervisorState::new(
+            VmPolicy::default(),
+            PolicyMode::User,
+            al,
+            empty_domains(),
+            tx,
+        )
+        .with_gateway(Some(gateway.clone()), names.clone());
 
         let open: VmPolicy = toml::from_str(
             "version = 2\n[gateway]\nenabled = true\n\
@@ -1648,14 +1710,20 @@ mod tests {
         )
         .unwrap();
         assert!(state.policy_set(dup).is_err());
-        assert_eq!(state.status().1, 3);
+        assert_eq!(state.status().policy_version, 3);
     }
 
     #[test]
     fn policy_set_announces_the_new_version() {
         let (tx, mut rx) = broadcast::channel(4);
         let al = shared(Allowlist::from_policy(&VmPolicy::default()).unwrap());
-        let state = SupervisorState::new(VmPolicy::default(), al, empty_domains(), tx);
+        let state = SupervisorState::new(
+            VmPolicy::default(),
+            PolicyMode::User,
+            al,
+            empty_domains(),
+            tx,
+        );
 
         let next: VmPolicy = toml::from_str("version = 5\n").unwrap();
         state.policy_set(next).unwrap();
@@ -1682,7 +1750,13 @@ mod tests {
         let (tx, _rx) = broadcast::channel(4);
         let al = shared(Allowlist::from_policy(&VmPolicy::default()).unwrap());
         let domains = empty_domains();
-        let state = SupervisorState::new(VmPolicy::default(), al, domains.clone(), tx);
+        let state = SupervisorState::new(
+            VmPolicy::default(),
+            PolicyMode::User,
+            al,
+            domains.clone(),
+            tx,
+        );
 
         // Boot state: nothing allowed, so the resolver refuses the domain.
         assert!(domains
@@ -1741,7 +1815,13 @@ mod tests {
     fn subscribe_receives_broadcast_events() {
         let (tx, _rx) = broadcast::channel(4);
         let al = shared(Allowlist::from_policy(&VmPolicy::default()).unwrap());
-        let state = SupervisorState::new(VmPolicy::default(), al, empty_domains(), tx.clone());
+        let state = SupervisorState::new(
+            VmPolicy::default(),
+            PolicyMode::User,
+            al,
+            empty_domains(),
+            tx.clone(),
+        );
 
         let mut sub = state.subscribe();
         let ev = Event::Egress {
