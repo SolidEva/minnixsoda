@@ -15,11 +15,19 @@
 //!   `--sync-git`, so a guest repo can't clobber host history.
 //!
 //! Neither direction uses `--delete`: sync is additive/overwrite only.
+//!
+//! Both directions honor the cwd's `.gitignore` rules by default (ADR-0011),
+//! and both ask the **host** git — the pull filters by the host's rules too,
+//! by design: the host tree is the source of truth for what is worth
+//! transferring (and the guest work dir has no `.gitignore` of its own,
+//! ADR-0013), so the guest is never consulted. See [`gitignore_excludes`] for
+//! why the patterns are anchored and what that means for a pull.
 
 use std::ffi::OsString;
 use std::io::{self, IsTerminal, Write};
 use std::process::{Command, Stdio};
 
+use minnixsoda_common::git::git_bin;
 use minnixsoda_common::ssh::{rsync_bin, ssh_rsh_command, tool_key_path, SshEndpoint};
 
 /// Default guest work dir (on the persistent disk, bound to /var/work by the base
@@ -37,6 +45,8 @@ pub struct SyncArgs {
     pub sync_git: bool,
     /// `sync-host` only: what to pull, instead of asking.
     pub mode: Option<Mode>,
+    /// Skip the cwd's `.gitignore` rules (default: applied, ADR-0011).
+    pub no_gitignore: bool,
 }
 
 /// The remote rsync location `user@host:/dir/`, plus the ssh port for `-e`.
@@ -71,10 +81,195 @@ fn exclude_args(patterns: &[String]) -> Vec<OsString> {
         .collect()
 }
 
+/// The exclude patterns for the cwd's `.gitignore` rules, or `None` when the
+/// cwd is not inside a git repo / git is unavailable / the flag disabled them.
+///
+/// Ask the host's git which paths its ignore rules match, then turn each into a
+/// **root-anchored** `--exclude`. Both details matter:
+///
+/// - **Anchored.** rsync patterns without a leading `/` match at *any* depth, so
+///   a bare `--exclude=target` would also drop `src/target/` — files git would
+///   happily keep. A leading `/` restricts the match to the transfer root, which
+///   is exactly git's own semantics for the paths we collected.
+/// - **Host git, both directions — the pull included, by design.** `sync-host`
+///   filters by the *host's* rules: the guest work dir has no `.gitignore`
+///   of its own (the base module `git init`s the work dir but writes nothing
+///   into it, ADR-0013), and sync treats the host tree as the source of
+///   truth, so asking the guest would mean a round-trip plus a guest-side
+///   failure mode for no gain. The rules are asked over the *host* tree's
+///   paths, so a path that exists only in the guest (a `target/` built only
+///   in the VM, say) has no host answer yet and is pulled; from the next
+///   sync on it exists on the host and is filtered like anything else.
+///
+/// `git check-ignore` (rather than `git ls-files --others`, which only ever
+/// lists files git would *add*) answers git's own question per path, index
+/// included: a force-added file that matches a pattern is tracked, hence not
+/// ignored, hence synced — exactly how `git status` treats it. And — unlike
+/// rsync's own `--filter=':- .gitignore'` — it gets negation right: a
+/// `!keep.log` re-including a file after `*.log` is honored, where rsync's
+/// version drops both files.
+///
+/// `Some(vec![])` means "asked git, nothing is ignored"; `None` means there are
+/// no rules to ask about.
+pub fn gitignore_excludes(no_gitignore: bool) -> Option<Vec<String>> {
+    if no_gitignore {
+        return None;
+    }
+    if !in_repo() {
+        return None;
+    }
+    Some(ignored_paths(&|paths| {
+        query_git(std::path::Path::new("."), paths)
+    }))
+}
+
+/// Is the cwd inside a git repo? `check-ignore` exits 128 outside one, which
+/// would otherwise surface as a sync failure for a plain directory.
+fn in_repo() -> bool {
+    Command::new(git_bin())
+        .args(["rev-parse", "--show-toplevel"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
+}
+
+/// The production backend: feed `paths` to the host git's
+/// `git check-ignore --stdin -z`, run in `dir` — the transfer root, since
+/// git interprets `--stdin` paths relative to its own cwd.
+fn query_git(dir: &std::path::Path, paths: &[String]) -> io::Result<CheckIgnored> {
+    // `-z` terminates *input and output* records with NUL (it is not a
+    // "make the output NUL-separated" flag), so the stdin side must be NUL
+    // too — mixing the two makes git match nothing and report no ignores.
+    // NUL-delimiting is what makes paths with spaces or newlines safe.
+    //
+    // No `--no-index`: with the index consulted, a force-added file that
+    // matches a pattern is *not* reported — git never ignores tracked
+    // files, and sync agrees (the file transfers).
+    let mut input: Vec<u8> = Vec::with_capacity(paths.len() * 32);
+    for p in paths {
+        input.extend_from_slice(p.as_bytes());
+        input.push(0);
+    }
+    let mut child = Command::new(git_bin())
+        .args(["check-ignore", "--stdin", "-z"])
+        .current_dir(dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(io::Error::other)?;
+    // check-ignore streams matches while it reads, so stdin must be written
+    // from a helper thread: writing everything before reading deadlocks
+    // once the ignored output fills the stdout pipe (~64 KiB — one big
+    // target/ is enough to hit it).
+    let mut stdin = child.stdin.take().expect("piped stdin");
+    let writer = std::thread::spawn(move || {
+        // A broken pipe just means git exited early; the status check below
+        // is what decides success.
+        let _ = stdin.write_all(&input);
+    });
+    let out = child.wait_with_output().map_err(io::Error::other)?;
+    // Reap the writer; it always finishes (git consumes the input or the
+    // pipe breaks).
+    let _ = writer.join();
+    Ok(CheckIgnored {
+        code: out.status.code().unwrap_or(-1),
+        paths: String::from_utf8_lossy(&out.stdout)
+            .split('\0')
+            .filter(|p| !p.is_empty())
+            .map(str::to_string)
+            .collect(),
+    })
+}
+
+/// What `git check-ignore` reported back.
+struct CheckIgnored {
+    /// Exit code: git's tri-state, 0 = some ignored, 1 = none, >1 = error.
+    code: i32,
+    paths: Vec<String>,
+}
+
+/// Walk the cwd (minus `.git`) and return the root-anchored exclude patterns for
+/// the paths git ignores. `query` is injected so the rule is testable without a
+/// repo (mirrors [`plan_pull`]'s injected `ask`).
+fn ignored_paths(query: &impl Fn(&[String]) -> io::Result<CheckIgnored>) -> Vec<String> {
+    match ignored_unanchored(query, &walk_paths(std::path::Path::new("."))) {
+        // A failing query must not be mistaken for "nothing is ignored" —
+        // that would silently sync an ignored tree. Surface it instead.
+        Err(e) => {
+            eprintln!("warning: git check-ignore failed ({e}); syncing without .gitignore rules")
+        }
+        Ok(v) => return v.into_iter().map(|p| format!("/{p}")).collect(),
+    }
+    Vec::new()
+}
+
+/// The unanchored ignored paths (the `/` prefix is added by [`ignored_paths`],
+/// which owns the policy; keeping it out lets the tests assert on git's own
+/// output verbatim). `Err` on a code > 1.
+fn ignored_unanchored(
+    query: &impl Fn(&[String]) -> io::Result<CheckIgnored>,
+    paths: &[String],
+) -> io::Result<Vec<String>> {
+    if paths.is_empty() {
+        return Ok(Vec::new());
+    }
+    let out = query(paths)?;
+    if out.code > 1 {
+        return Err(io::Error::other(format!(
+            "git check-ignore exited {}",
+            out.code
+        )));
+    }
+    Ok(out.paths)
+}
+
+/// The cwd's paths, relative to it, in a stable order, skipping `.git` and its
+/// contents. Trailing `/` marks directories so a whole tree can be pruned by
+/// one pattern instead of one pattern per file. Symlinks are never followed
+/// (`file_type()`, not `path().is_dir()`): rsync without `-L` transfers a
+/// link as a link, so the target's paths never appear in the transfer — and
+/// a `result -> /nix/store/...` link must not be walked into the store.
+fn walk_paths(root: &std::path::Path) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(rd) = std::fs::read_dir(&dir) else {
+            continue; // unreadable subtree: leave it to rsync's own errors
+        };
+        for entry in rd.flatten() {
+            let name = entry.file_name();
+            if name == ".git" {
+                continue;
+            }
+            let path = dir.join(name);
+            let rel = path
+                .strip_prefix(root)
+                .unwrap_or(&path)
+                .display()
+                .to_string();
+            // `file_type()` does not follow symlinks (`path().is_dir()` would).
+            let is_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
+            if is_dir {
+                out.push(format!("{rel}/"));
+                stack.push(path);
+            } else {
+                out.push(rel);
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
 /// `soda sync-vm`: push the host cwd into the guest work dir. No confirmation
 /// (the source is the user's own tree); `.git` is included.
 pub fn sync_vm(args: &SyncArgs) -> anyhow::Result<()> {
     let remote = Remote::resolve(args)?;
+    let excludes = effective_excludes(args);
+    // `.git` is pushed, so it is not excluded here (unlike the pull).
     let mut argv: Vec<OsString> = vec![
         "-a".into(),
         // Create the remote work dir (and parents) if this is the first push.
@@ -82,7 +277,7 @@ pub fn sync_vm(args: &SyncArgs) -> anyhow::Result<()> {
         "-e".into(),
         remote.rsh.clone().into(),
     ];
-    argv.extend(exclude_args(&args.excludes)); // push keeps .git
+    argv.extend(exclude_args(&excludes));
     argv.push("./".into());
     argv.push(remote.spec.clone().into());
 
@@ -90,12 +285,24 @@ pub fn sync_vm(args: &SyncArgs) -> anyhow::Result<()> {
     run_rsync(&argv)
 }
 
+/// The `--exclude` patterns both directions share: the user's `--exclude`s plus
+/// the cwd's `.gitignore` rules unless `--dont-use-gitignore` was passed.
+fn effective_excludes(args: &SyncArgs) -> Vec<String> {
+    let mut excludes = args.excludes.clone();
+    if let Some(gi) = gitignore_excludes(args.no_gitignore) {
+        excludes.extend(gi);
+    }
+    excludes
+}
+
 /// `soda sync-host`: pull the guest work dir into the host cwd, carefully.
 pub fn sync_host(args: &SyncArgs) -> anyhow::Result<()> {
     let remote = Remote::resolve(args)?;
 
-    // `.git` is push-only: excluded on pull unless the user opts in.
-    let mut excludes = args.excludes.clone();
+    // `.git` is push-only: excluded on pull unless the user opts in. The
+    // ignore rules come from the host cwd (see [`gitignore_excludes`]), so a
+    // guest-only `.gitignore` never filters a pull.
+    let mut excludes = effective_excludes(args);
     if !args.sync_git {
         excludes.push(".git".to_string());
     }
@@ -325,6 +532,230 @@ mod tests {
         argv.iter()
             .map(|o| o.to_string_lossy().into_owned())
             .collect()
+    }
+
+    /// A `query` stub answering with a fixed ignore set and exit code.
+    fn query_with<'a>(
+        code: i32,
+        ignored: &'a [&'a str],
+    ) -> impl Fn(&[String]) -> io::Result<CheckIgnored> + 'a {
+        let owned: Vec<String> = ignored.iter().map(|s| s.to_string()).collect();
+        move |_| {
+            Ok(CheckIgnored {
+                code,
+                paths: owned.clone(),
+            })
+        }
+    }
+
+    /// A fresh temp git repo for the tests that exercise the real `query_git`
+    /// (it needs a repo to answer at all). `None` when git is unavailable, so
+    /// those tests skip instead of failing.
+    fn temp_repo(tag: &str) -> Option<std::path::PathBuf> {
+        let dir = std::env::temp_dir().join(format!("minnixsoda-sync-{tag}"));
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::create_dir_all(&dir).ok()?;
+        let ok = Command::new(git_bin())
+            .args(["init", "-q"])
+            .current_dir(&dir)
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        if ok {
+            Some(dir)
+        } else {
+            eprintln!("skipping: git unavailable");
+            None
+        }
+    }
+
+    #[test]
+    fn walk_paths_does_not_follow_symlinks() {
+        // A `result -> /nix/store/...`-style link is one path to ask git about,
+        // not a tree to walk: rsync (no `-L`) transfers the link itself, so the
+        // target's contents never appear in the transfer — and the target can
+        // be arbitrarily large.
+        let dir = std::env::temp_dir().join("minnixsoda-sync-walk-symlink-test");
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        std::fs::write(dir.join("sub/a.txt"), "").unwrap();
+        std::os::unix::fs::symlink("sub", dir.join("link")).unwrap();
+        let paths = walk_paths(&dir);
+        assert!(paths.contains(&"link".to_string()));
+        assert!(!paths.iter().any(|p| p.starts_with("link/")));
+        assert!(paths.contains(&"sub/a.txt".to_string()));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn query_git_does_not_ignore_tracked_files() {
+        // No `--no-index`: check-ignore consults the index, so a force-added
+        // file matching an ignore pattern is NOT reported — git never ignores
+        // tracked files, and sync must agree (the file transfers).
+        let Some(dir) = temp_repo("tracked") else {
+            return;
+        };
+        std::fs::write(dir.join(".gitignore"), "*.log\n").unwrap();
+        std::fs::write(dir.join("tracked.log"), "").unwrap();
+        std::fs::write(dir.join("untracked.log"), "").unwrap();
+        let added = Command::new(git_bin())
+            .args(["add", "-f", "tracked.log"])
+            .current_dir(&dir)
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        assert!(added, "git add -f must work for this test to mean anything");
+        let out = query_git(
+            &dir,
+            &["tracked.log".to_string(), "untracked.log".to_string()],
+        )
+        .unwrap();
+        assert_eq!(out.code, 0); // something IS ignored
+        assert_eq!(out.paths, vec!["untracked.log".to_string()]);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn query_git_drains_output_while_writing_input() {
+        // Regression: check-ignore streams matches as it reads, so writing
+        // all of stdin before reading stdout deadlocks once the ignored
+        // output fills the pipe (~64 KiB) — one big target/ hits that. Run
+        // the query under a deadline so a regression fails, not hangs.
+        let Some(dir) = temp_repo("pipes") else {
+            return;
+        };
+        std::fs::write(dir.join(".gitignore"), "big/\n").unwrap();
+        std::fs::create_dir_all(dir.join("big")).unwrap();
+        for i in 0..12_000 {
+            std::fs::write(dir.join("big").join(format!("f{i:05}.txt")), b"").unwrap();
+        }
+        let paths = walk_paths(&dir);
+        // Enough ignored bytes to overflow the ~64 KiB stdout pipe while stdin
+        // is still unwritten (>2x capacity is the deterministic-deadlock
+        // precondition for the old write-everything-first code).
+        assert!(
+            paths.iter().map(|p| p.len() + 1).sum::<usize>() > 128 * 1024,
+            "fixture must overflow the pipe buffers"
+        );
+        let expected = paths.len() - 1; // everything but .gitignore
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        let qdir = dir.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(query_git(&qdir, &paths));
+        });
+        let out = rx
+            .recv_timeout(std::time::Duration::from_secs(120))
+            .expect("query_git stalled (deadlock regression?)")
+            .expect("query_git failed");
+        assert_eq!(out.code, 0);
+        assert_eq!(out.paths.len(), expected);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn gitignore_excludes_anchors_every_pattern_to_the_transfer_root() {
+        // A bare `--exclude=target` matches at any depth and would drop
+        // `src/target/`; the `/` prefix keeps the match at the root, which is
+        // git's own semantics for these paths.
+        let q = query_with(0, &["target", "build"]);
+        let excludes = ignored_paths(&q);
+        assert_eq!(excludes, vec!["/target".to_string(), "/build".to_string()]);
+        assert!(excludes.iter().all(|e| e.starts_with('/')));
+    }
+
+    #[test]
+    fn gitignore_excludes_keeps_directories_as_single_patterns() {
+        // Trailing slashes make rsync prune a whole tree with one pattern.
+        let q = query_with(0, &["target/"]); // walk_paths marks dirs this way
+        let excludes = ignored_paths(&q);
+        assert_eq!(excludes, vec!["/target/".to_string()]);
+    }
+
+    #[test]
+    fn gitignore_excludes_is_empty_when_nothing_is_ignored() {
+        // Exit 1 is git's "nothing ignored", not an error.
+        let q = query_with(1, &[]);
+        assert!(ignored_paths(&q).is_empty());
+    }
+
+    #[test]
+    fn gitignore_excludes_falls_back_to_no_rules_on_a_git_failure() {
+        // Exit > 1 is a real failure: warn and sync everything rather than
+        // silently dropping a tree, and never panic.
+        let q = query_with(128, &[]);
+        assert!(ignored_paths(&q).is_empty());
+    }
+
+    #[test]
+    fn gitignore_excludes_skips_the_query_for_an_empty_tree() {
+        // No paths -> no subprocess, so an empty cwd can't error out.
+        let q = query_with(128, &["should-not-appear"]);
+        assert!(ignored_unanchored(&q, &[]).unwrap().is_empty());
+    }
+
+    #[test]
+    fn walk_paths_skips_git_and_marks_dirs() {
+        let dir = std::env::temp_dir().join("minnixsoda-sync-walk-test");
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        std::fs::write(dir.join("b.txt"), "").unwrap();
+        std::fs::write(dir.join("sub/a.txt"), "").unwrap();
+        let paths = walk_paths(&dir);
+        assert!(paths.contains(&"b.txt".to_string()));
+        assert!(paths.contains(&"sub/".to_string()));
+        assert!(paths.contains(&"sub/a.txt".to_string()));
+        let mut sorted = paths.clone();
+        sorted.sort();
+        assert_eq!(paths, sorted);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn walk_paths_never_walks_into_git() {
+        // `.git` is pushed as a unit by rsync, so walking it would only add
+        // thousands of object paths to the query for nothing.
+        let dir = std::env::temp_dir().join("minnixsoda-sync-walk-git-test");
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::create_dir_all(dir.join(".git/objects/ab")).unwrap();
+        std::fs::write(dir.join(".git/objects/ab/cd"), "").unwrap();
+        std::fs::write(dir.join("keep.txt"), "").unwrap();
+        let paths = walk_paths(&dir);
+        assert!(paths.contains(&"keep.txt".to_string()));
+        assert!(paths.iter().all(|p| !p.contains("objects")));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn excluded_patterns_keep_odd_characters_intact() {
+        // A path with a space or a newline is a legal rsync `--exclude`; the
+        // `/` anchoring must not corrupt it.
+        let q = query_with(0, &["a b", "c\nd"]);
+        assert_eq!(
+            ignored_paths(&q),
+            vec!["/a b".to_string(), "/c\nd".to_string()]
+        );
+    }
+
+    #[test]
+    fn dont_use_gitignore_disables_the_rules_entirely() {
+        // The flag short-circuits before touching git, so it is `None` even in
+        // a repo; everything else in the list is the user's own excludes.
+        assert!(gitignore_excludes(true).is_none());
+    }
+
+    #[test]
+    fn effective_excludes_merges_user_patterns_with_gitignore_rules() {
+        let args = SyncArgs {
+            vm: "web".into(),
+            user: "root".into(),
+            excludes: vec!["scratch/".into()],
+            sync_git: true,
+            mode: None,
+            no_gitignore: true,
+        };
+        // With the flag on, only the user's own patterns survive.
+        assert_eq!(effective_excludes(&args), vec!["scratch/".to_string()]);
     }
 
     #[test]

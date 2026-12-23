@@ -159,6 +159,67 @@ a locked-down VM is still reachable/operable.
   can't clobber host history. Extra excludes are given with `--exclude` (applied
   both ways); a config-file `sync.excludes` source is deferred until minnixsoda has
   a config file (no config infra yet — only per-VM policy/meta today).
+- **`.gitignore` is respected by default**, in both directions, and opt-out via
+  `--dont-use-gitignore` — see the amendment below.
+
+### `.gitignore` is honored, asked of the host git
+
+*Amended 2026-12-23.* Sync used to transfer the whole cwd verbatim, so a build
+tree or a scratch directory went to the guest and back on every sync. Both
+verbs now derive extra `--exclude` patterns from the cwd's ignore rules.
+
+**Source of truth: the host git, in both directions — the pull included, by
+design.** The obvious-looking alternative — ask the guest what *it* ignores — is a
+dead end: the guest work dir has no `.gitignore` of its own
+(`minnixsoda-git-init` only `git init`s it, ADR-0013), and sync already treats the
+host tree as the reference: what the host tree does not declare worthless is
+worth transferring. So `sync-host` filters the pull by the *host's* rules,
+never the guest's. One consequence is accepted: the rules are asked over the
+host tree's paths, so a path that exists only in the guest (a `target/` built
+only in the VM, say) has no host answer yet and is pulled — from the next sync
+on it exists on the host and is filtered like anything else.
+
+**Mechanism: `git check-ignore --stdin -z`**, over every path in the
+cwd (minus `.git`), turning each match into `--exclude=/path`. Three details are
+load-bearing, each verified against stock git 2.56 / rsync 3.5.2:
+
+- **The index is consulted (no `--no-index`).** `check-ignore` answers git's own
+  question — "would git ignore this path" — and git never ignores a tracked
+  file, so a force-added file that matches a pattern transfers, exactly as
+  `git status` treats it. (`git ls-files --others --ignored` was rejected: it
+  lists only files git would *add*, file by file, with no answer to give for
+  the walked directories.)
+- **Every pattern is anchored with a leading `/`.** rsync patterns match at *any*
+  depth unless anchored, so a bare `--exclude=target` also drops
+  `src/target/` — files git would keep. The `/` reproduces git's own semantics
+  for the collected paths. Directories are collected with a trailing `/` so one
+  pattern prunes a whole tree instead of one per file.
+- **`-z` on both sides.** `-z` terminates *input and output* records with NUL, it
+  is not a "make the output NUL-separated" flag; feeding it newline-delimited
+  input makes git match nothing and report no ignores (a silent no-op, not an
+  error). NUL-delimiting also makes paths with spaces or newlines safe.
+
+**Why not rsync's own `--filter=':- .gitignore'`**, the one-flag version: it is
+not git-compatible, and diverges in the direction that loses data. Given
+
+```
+*.log
+!keep.log
+```
+
+git re-includes `keep.log`; rsync's `:-` reads `!` as its own filter-rule
+negation and drops **both** files. It also does not recurse into nested
+`.gitignore` files. On `sync-host` a silently-dropped file is exactly the failure
+mode this ADR's delete-free, additive rule exists to avoid.
+
+**Outside a repo, or on failure, sync proceeds unchanged.** A plain directory has
+no ignore rules to apply, so that is not an error. A `check-ignore` exit above 1
+*is* a real failure and is reported on stderr, after which the sync continues
+without rules rather than aborting — ignore rules are an optimization here, not a
+precondition, and a broken repo should not make sync unusable.
+
+`.git` keeps its own asymmetry (above): it is pushed and only pulled with
+`--sync-git`, so it is never added to the gitignore-derived excludes.
 
 ### Implementation
 
@@ -174,7 +235,9 @@ a locked-down VM is still reachable/operable.
   nothing to reimplement.
 - **Negative / costs:** Depends on `ssh`/`rsync` being present on host and guest;
   the guest image must run `sshd` (added surface, but only on a loopback
-  forward); rsync's overwrite-without-delete can leave stale files.
+  forward); rsync's overwrite-without-delete can leave stale files. Honoring
+  `.gitignore` also makes the host's `git` a (soft) sync dependency — absent or
+  broken, sync degrades to a full transfer with a warning rather than failing.
 - **Risks & open questions:**
   - Rootless passt **inbound** port-forward wiring under cloud-hypervisor —
     resolved by the host-loopback↔netns fd-relay above and **verified
