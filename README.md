@@ -493,7 +493,7 @@ curl http://inference.minnixsoda.internal/v1/chat/completions \
 
 To reuse a setup, put it in a profile
 (`$XDG_CONFIG_HOME/minnixsoda/profiles/mistral-gw.toml`) and apply it with
-`soda create vm2 --profiles mistral-gw` or `soda profile add mistral-gw`:
+`soda create vm2 --profiles mistral-gw` or `soda policy profile add mistral-gw`:
 
 ```toml
 description = "Mistral through the inference gateway"

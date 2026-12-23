@@ -160,11 +160,6 @@ enum Cmd {
         #[command(subcommand)]
         action: PolicyAction,
     },
-    /// list, show or apply policy profiles
-    Profile {
-        #[command(subcommand)]
-        action: ProfileAction,
-    },
     /// switch a VM's inference gateway on or off
     Gateway {
         #[command(subcommand)]
@@ -304,6 +299,11 @@ enum PolicyAction {
         #[arg(long, add = ArgValueCandidates::new(complete::vms))]
         vm: Option<String>,
     },
+    /// list, show or apply policy profiles
+    Profile {
+        #[command(subcommand)]
+        action: ProfileAction,
+    },
 }
 
 #[derive(Args)]
@@ -435,11 +435,6 @@ fn main() -> anyhow::Result<()> {
         Cmd::Stop { name } => stop(&name),
         Cmd::Ls => ls(),
         Cmd::Policy { action } => policy(action),
-        Cmd::Profile { action } => match action {
-            ProfileAction::Ls => profile::ls(),
-            ProfileAction::Show { name } => profile::show(&name),
-            ProfileAction::Add { names, vm } => profile_add(&names, vm),
-        },
         Cmd::Gateway { action } => gateway::gateway(action),
         Cmd::Provider { action } => gateway::provider(action),
         Cmd::Model { action } => gateway::model(action),
@@ -514,7 +509,7 @@ fn create(
     } else {
         if policy_path.is_file() {
             anyhow::bail!(
-                "VM '{name}' already has a policy; apply profiles to it with `soda profile add {} --vm {name}`",
+                "VM '{name}' already has a policy; apply profiles to it with `soda policy profile add {} --vm {name}`",
                 profiles.join(",")
             );
         }
@@ -1048,7 +1043,7 @@ fn validate_and_save(
 /// in the host config takes its policy from `minnixsoda.vms.<name>.policy`,
 /// rendered read-only under the definitions root — for now there is no
 /// runtime-editable policy for it at all, so `allow`/`revoke`/`block`/
-/// `profile add`/`policy edit`, the TUI's approvals and the gateway/quota
+/// `policy profile add`/`policy edit`, the TUI's approvals and the gateway/quota
 /// settings all stop here instead of writing a file nothing reads. The
 /// base ∪ overlay merge the ADR describes is a later commit.
 pub(crate) fn refuse_declared_policy_edit(vm: &str) -> anyhow::Result<()> {
@@ -1330,8 +1325,8 @@ fn unblock(target: &str, vm: Option<String>) -> anyhow::Result<()> {
     })
 }
 
-/// `soda profile add <names> [--vm]` — merge profiles into an existing VM's
-/// policy (persist + push live), like appending each profile's rules to
+/// `soda policy profile add <names> [--vm]` — merge profiles into an existing
+/// VM's policy (persist + push live), like appending each profile's rules to
 /// `policy.toml` with a provenance comment per rule (ADR-0015).
 fn profile_add(names: &[String], vm: Option<String>) -> anyhow::Result<()> {
     let vm = resolve_vm(vm)?;
@@ -1352,7 +1347,8 @@ fn profile_add(names: &[String], vm: Option<String>) -> anyhow::Result<()> {
     })
 }
 
-/// `soda policy show|edit|push|allow|revoke|block|unblock`.
+/// `soda policy show|edit|push|allow|revoke|block|unblock` and the `profile`
+/// subcommand's `ls|show|add`.
 fn policy(action: PolicyAction) -> anyhow::Result<()> {
     match action {
         PolicyAction::Show(t) => policy_show(resolve_vm(t.vm)?),
@@ -1362,6 +1358,11 @@ fn policy(action: PolicyAction) -> anyhow::Result<()> {
         PolicyAction::Revoke { rule, vm } => revoke(&rule, vm),
         PolicyAction::Block { what } => block(what),
         PolicyAction::Unblock { target, vm } => unblock(&target, vm),
+        PolicyAction::Profile { action } => match action {
+            ProfileAction::Ls => profile::ls(),
+            ProfileAction::Show { name } => profile::show(&name),
+            ProfileAction::Add { names, vm } => profile_add(&names, vm),
+        },
     }
 }
 
@@ -1832,6 +1833,31 @@ mod tests {
             ["soda", "revoke", "x"].as_slice(),
             ["soda", "block", "ip", "10.0.0.0/8"].as_slice(),
             ["soda", "unblock", "x"].as_slice(),
+        ] {
+            assert!(Cli::try_parse_from(old).is_err(), "{old:?}");
+        }
+    }
+
+    #[test]
+    fn profile_verbs_live_under_policy() {
+        // The regrouped spellings parse …
+        assert!(Cli::try_parse_from(["soda", "policy", "profile", "ls"]).is_ok());
+        assert!(Cli::try_parse_from(["soda", "policy", "profile", "show", "github"]).is_ok());
+        assert!(Cli::try_parse_from([
+            "soda",
+            "policy",
+            "profile",
+            "add",
+            "github,nixpkgs",
+            "--vm",
+            "web"
+        ])
+        .is_ok());
+        // … and the old top-level noun is gone (hard cut, no aliases).
+        for old in [
+            ["soda", "profile", "ls"].as_slice(),
+            ["soda", "profile", "show", "github"].as_slice(),
+            ["soda", "profile", "add", "github"].as_slice(),
         ] {
             assert!(Cli::try_parse_from(old).is_err(), "{old:?}");
         }

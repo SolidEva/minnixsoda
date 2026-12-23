@@ -246,7 +246,7 @@ merge below is the deferred target. Concretely, until it lands:
   the rendered content, so `policy show` can see a running VM lag its
   definition after a switch.
 - **The runtime editing verbs are refused** — `allow`, `revoke`, `block`,
-  `profile add`, `policy edit`, the TUI's approvals (ADR-0021), `gateway
+  `policy profile add`, `policy edit`, the TUI's approvals (ADR-0021), `gateway
   enable/disable`, `model add/rm`, `quota unlimited/limited` — with a
   pointer at `minnixsoda.vms.<name>.policy`: their writes would be dead.
   `quota grant` still works (the ledger is state, not policy, ADR-0020),
@@ -273,7 +273,7 @@ the base — `soda gateway enable` on a VM whose base leaves the gateway off
 is refused, pointing at the host config — while everything additive
 (`[[rules]]`, `[[blocklist]]`, `[[models]]` aliases, per-alias
 `quota = "unlimited"`) works at runtime exactly as today, landing in the
-overlay; `soda profile add` merges into the overlay too. Quota grants
+overlay; `soda policy profile add` merges into the overlay too. Quota grants
 stay in the ledger (ADR-0020): balances are state, not policy, so the
 module never touches them.
 

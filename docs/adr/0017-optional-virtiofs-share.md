@@ -68,7 +68,7 @@ rsync and git stay the default transports.
   - Should the default be read-only (safer) or read-write (what interactive
     editing usually wants)?
   - One share per VM, or several?
-  - Can a share be added to an existing VM (like `profile add`), taking effect on
+  - Can a share be added to an existing VM (like `policy profile add`), taking effect on
     the next start?
   - How does it interact with persistence modes
     ([ADR-0014](0014-persistence-modes.md))? The share is host-owned and outside

@@ -265,7 +265,7 @@ quota = "unlimited"                  # optional: no quota for this alias
   allowlist), and profiles can carry `[[models]]` tables (amending ADR-0015).
   - A profile can bundle a whole gateway setup: the aliases, the
     `service inference` rule and `[gateway] enabled = true`. A VM then gets
-    it with one `--profiles` flag at `create`, or with `soda profile add`.
+    it with one `--profiles` flag at `create`, or with `soda policy profile add`.
   - Merging adds aliases the VM doesn't have and never overwrites one it has:
     an identical one is skipped, a different one is kept and reported. That
     keeps the snapshot semantics of ADR-0015: a later profile change never

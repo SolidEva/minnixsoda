@@ -1,4 +1,4 @@
-//! Vendor policy profiles and the `soda profile` verbs (ADR-0015).
+//! Vendor policy profiles and the `soda policy profile` verbs (ADR-0015).
 //!
 //! minnixsoda ships a few profiles embedded in the binary and keeps them current
 //! in the profiles dir: unlike the guest input (ADR-0012), a vendor profile is
@@ -84,7 +84,7 @@ pub fn load_all(names: &[String]) -> anyhow::Result<Vec<Profile>> {
         .collect()
 }
 
-/// `soda profile ls`.
+/// `soda policy profile ls`.
 pub fn ls() -> anyhow::Result<()> {
     sync_vendor()?;
     let names = profile::list()?;
@@ -101,7 +101,7 @@ pub fn ls() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// `soda profile show <name>` — the file as written, comments included.
+/// `soda policy profile show <name>` — the file as written, comments included.
 pub fn show(name: &str) -> anyhow::Result<()> {
     sync_vendor()?;
     let p = Profile::load(name).map_err(|e| anyhow::anyhow!(e))?;

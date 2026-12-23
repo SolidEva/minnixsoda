@@ -641,7 +641,7 @@ impl PolicyLock {
 
 /// `policy.toml` as a format-preserving document (ADR-0006, ADR-0015).
 ///
-/// Every edit — `allow`, `deny`, `policy edit`, `profile add`, the version
+/// Every edit — `allow`, `deny`, `policy edit`, `policy profile add`, the version
 /// bump — goes through this type and touches only the parts of the file it
 /// changes, so comments the user wrote and the `# from profile …` provenance
 /// comments on merged rules survive. The document is the source of truth; the
