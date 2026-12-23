@@ -103,7 +103,16 @@ pub fn sync_host(args: &SyncArgs) -> anyhow::Result<()> {
     // Dry run first: list exactly what a real pull would change.
     let dry = pull_argv(&remote, &excludes, /*dry_run=*/ true, &[]);
     let out = capture_rsync(&dry)?;
-    let changes = parse_changes(&out);
+    let all_changes = parse_changes(&out);
+
+    // Filter out metadata-only changes (timestamps, permissions) that don't
+    // reflect actual content differences — rsync -a flags these because dir
+    // mtimes drift between host and guest even when files are identical.
+    let changes: Vec<String> = all_changes
+        .iter()
+        .filter(|(_, code)| is_content_change(code))
+        .map(|(path, _)| path.clone())
+        .collect();
 
     if changes.is_empty() {
         println!(
@@ -166,10 +175,12 @@ fn pull_argv(
 ) -> Vec<OsString> {
     let mut argv: Vec<OsString> = vec!["-a".into()];
     if dry_run {
-        // `%n` prints just the path of each changed item, one per line — a clean
-        // list to summarize and drive the per-entry prompt.
+        // `-i` itemizes changes; `%i %n` prints the change code and path per line.
+        // Change codes like `>f+++++++` (new file), `>f.st.....` (content changed),
+        // `.f.........` (identical) let us distinguish real changes from metadata-only.
         argv.push("-n".into());
-        argv.push("--out-format=%n".into());
+        argv.push("-i".into());
+        argv.push("--out-format=%i %n".into());
     }
     argv.push("-e".into());
     argv.push(remote.rsh.clone().into());
@@ -180,17 +191,49 @@ fn pull_argv(
     argv
 }
 
-/// Parse the `--out-format=%n` dry-run output into a list of changed paths
-/// (relative to the work dir; directories keep their trailing slash). Pure.
-fn parse_changes(stdout: &str) -> Vec<String> {
+/// Parse the `--out-format=%i %n` dry-run output into a list of changed paths
+/// with their itemize change codes. Pure.
+fn parse_changes(stdout: &str) -> Vec<(String, String)> {
     stdout
         .lines()
         .map(str::trim_end)
         .filter(|l| !l.is_empty())
         // Defensive: drop the odd non-path notice rsync may emit.
         .filter(|l| !l.starts_with("created directory") && !l.starts_with("sent "))
-        .map(str::to_string)
+        .filter_map(|l| {
+            // Split on first space: itemize code, then path.
+            let (code, path) = l.split_once(' ')?;
+            Some((path.to_string(), code.to_string()))
+        })
         .collect()
+}
+
+/// Check whether an rsync itemize change code indicates a real content or
+/// structural change (not just metadata like timestamps or permissions).
+///
+/// Itemize codes are 11 characters: `YXcstpoguax`. Positions that indicate
+/// real changes:
+/// - Position 0 (Y): `>` or `<` means an item is being transferred.
+/// - Position 3 (`c`): checksum differs — content changed.
+/// - Position 4 (`s`): size differs — content likely changed.
+/// - Position 10 (`+`): item is new.
+///   Purely metadata changes (`t`, `p`, `o`, `g`, `a`, `x`) should be filtered out.
+fn is_content_change(code: &str) -> bool {
+    // The itemize code is like `>f+++++++`, `>f.st.....`, `.f........`, etc.
+    // Positions: Y(0) X(1) c(2) s(3) t(4) p(5) o(6) g(7) u(8) a(9) x(10)
+    // Plus new/deleted markers appear as `+` / `-` in positions 3-10.
+    let chars: Vec<char> = code.chars().collect();
+    if chars.len() < 2 {
+        return false;
+    }
+    // Check the flag positions (3-10) for content-affecting changes:
+    // `c` = checksum differs, `s` = size differs, `+` = item is new.
+    for &flag in chars.get(3..).unwrap_or(&[]) {
+        if flag == 'c' || flag == 's' || flag == '+' {
+            return true;
+        }
+    }
+    false
 }
 
 /// What `sync-host` pulls: chosen at the prompt, or up front with `--mode`.
@@ -331,7 +374,8 @@ mod tests {
     fn pull_dry_run_lists_paths_and_excludes_git() {
         let argv = strs(&pull_argv(&remote(), &[".git".into()], true, &[]));
         assert!(argv.contains(&"-n".to_string()));
-        assert!(argv.contains(&"--out-format=%n".to_string()));
+        assert!(argv.contains(&"-i".to_string()));
+        assert!(argv.contains(&"--out-format=%i %n".to_string()));
         assert!(argv.contains(&"--exclude=.git".to_string()));
         // remote (src) precedes local (dest).
         let src = argv.iter().position(|a| a.starts_with("root@")).unwrap();
@@ -351,11 +395,37 @@ mod tests {
 
     #[test]
     fn parse_changes_keeps_paths_drops_noise() {
-        let out = "src/main.rs\ndir/\n\ncreated directory /var/work\nsent 123 bytes\n";
+        let out = ">f+++++++ src/main.rs\n>fst..... dir/\n\ncreated directory /var/work\nsent 123 bytes\n";
+        let result = parse_changes(out);
         assert_eq!(
-            parse_changes(out),
-            vec!["src/main.rs".to_string(), "dir/".to_string()]
+            result,
+            vec![
+                ("src/main.rs".to_string(), ">f+++++++".to_string()),
+                ("dir/".to_string(), ">fst.....".to_string()),
+            ]
         );
+    }
+
+    #[test]
+    fn is_content_change_detects_real_vs_metadata() {
+        // New file: all plus signs (content is new).
+        assert!(is_content_change(">f+++++++"));
+        // Content differs (checksum).
+        assert!(is_content_change(">f.c......"));
+        // Size differs — this IS a real change.
+        assert!(is_content_change(">f.s......"));
+        // Size AND time differ — real change.
+        assert!(is_content_change(">f.st....."));
+        // Metadata only (timestamp only): should NOT be reported.
+        assert!(!is_content_change(">f.t......"));
+        assert!(!is_content_change(".f........"));
+        // Directory timestamp-only change (the common false positive).
+        assert!(!is_content_change(".d.t......"));
+        assert!(!is_content_change(">d.tp....."));
+        // New directory.
+        assert!(is_content_change(">d+++++++"));
+        // Checksum differs on a directory (structural change).
+        assert!(is_content_change(">d.c......"));
     }
 
     #[test]
