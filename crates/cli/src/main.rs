@@ -21,7 +21,7 @@ mod tui;
 #[command(
     name = "soda",
     version,
-    about = "🍋 - rootless microVMs based on NixOS"
+    about = "NixOS microVM sandbox"
 )]
 struct Cli {
     #[command(subcommand)]
