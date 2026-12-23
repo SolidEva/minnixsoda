@@ -356,9 +356,8 @@ You may use tab-completion for `soda cp`.
 Pay attention when using `rsync` to sync a `git` repository it may contain
 hostile [git hooks](https://git-scm.com/book/en/v2/Customizing-Git-Git-Hooks).
 
-### git
+### syncing projects with git
 
-The best way to handle multiple versions of your project folder is to use native git.
 For this, first set up a new remote that points to the VM using a `soda` helper.
 
 ```
@@ -372,7 +371,6 @@ under the `ref` namespace `host`.
 To work on `main`, do `git checkout -b main host/main`.
 When you commit inside the VM, fetch new commits into the host using `git fetch examplevm`. You can
 then review these commits (e.g. `git show examplevm/main`) and merge / cherry-pick them.
-
 
 ### Stopping a VM
 
