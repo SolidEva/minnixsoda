@@ -677,6 +677,23 @@ in
           disk = "8GiB";
           homeDisk = "512MiB";
         };
+        # The nixos profile (built-in bundles of allowlist rules):
+        # cache.nixos.org, channels.nixos.org, tarballs.nixos.org,
+        # releases.nixos.org on port 443. Profiles render before
+        # declared rules, so a declared rule always wins on overlap.
+        nixed = {
+          policy = {
+            profiles.nixos = true;
+            rules = [
+              {
+                kind = "domain";
+                name = "example.com";
+                scope = "exact";
+                ports = "443";
+              }
+            ];
+          };
+        };
       };
 
       # Host-declared providers (ADR-0022): the full surface, an env
@@ -750,6 +767,12 @@ in
                 "/etc/minnixsoda/vms/gwd/guest/configuration.nix",
                 "/etc/minnixsoda/vms/gwd/guest/nixpkgs",
                 "/etc/minnixsoda/vms/gwd/policy.toml",
+                "/etc/minnixsoda/vms/nixed",
+                "/etc/minnixsoda/vms/nixed/definition.toml",
+                "/etc/minnixsoda/vms/nixed/guest",
+                "/etc/minnixsoda/vms/nixed/guest/configuration.nix",
+                "/etc/minnixsoda/vms/nixed/guest/nixpkgs",
+                "/etc/minnixsoda/vms/nixed/policy.toml",
             ]) + "\n"
             assert listing == expected, listing
 
@@ -921,6 +944,40 @@ in
                 machine.succeed("cat /etc/minnixsoda/vms/gwd/policy.toml"),
                 expected_gwd_body,
             )
+            # The nixos profile: built-in rules render before declared
+            # rules, so the policy carries both — profile first, then
+            # the VM's own rules.
+            expected_nixed_body = (
+                '\n[[rules]]\n'
+                'kind = "domain"\n'
+                'name = "cache.nixos.org"\n'
+                'scope = "subdomains"\n'
+                'ports = "443"\n'
+                '\n[[rules]]\n'
+                'kind = "domain"\n'
+                'name = "channels.nixos.org"\n'
+                'scope = "subdomains"\n'
+                'ports = "443"\n'
+                '\n[[rules]]\n'
+                'kind = "domain"\n'
+                'name = "tarballs.nixos.org"\n'
+                'scope = "subdomains"\n'
+                'ports = "443"\n'
+                '\n[[rules]]\n'
+                'kind = "domain"\n'
+                'name = "releases.nixos.org"\n'
+                'scope = "subdomains"\n'
+                'ports = "443"\n'
+                '\n[[rules]]\n'
+                'kind = "domain"\n'
+                'name = "example.com"\n'
+                'scope = "exact"\n'
+                'ports = "443"\n'
+            )
+            check_policy(
+                machine.succeed("cat /etc/minnixsoda/vms/nixed/policy.toml"),
+                expected_nixed_body,
+            )
 
         with subtest("the guest configuration is generated from the definition"):
             conf = machine.succeed("cat /etc/minnixsoda/vms/agent/guest/configuration.nix")
@@ -947,7 +1004,7 @@ in
         with subtest("everything is a symlink into the store"):
             # /etc/<path> → /etc/static/<path> → the store (NixOS's classic
             # indirection), so resolve the whole chain.
-            for vm in ["agent", "beta", "gamma", "gwd"]:
+            for vm in ["agent", "beta", "gamma", "gwd", "nixed"]:
                 for f in ["definition.toml", "policy.toml", "guest/configuration.nix"]:
                     target = machine.succeed(
                         "readlink -f /etc/minnixsoda/vms/{}/{}".format(vm, f)).strip()

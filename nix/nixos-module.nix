@@ -470,6 +470,82 @@ let
       )
     );
 
+  ###### Profiles — named bundles of allowlist rules ######
+  #
+  # Each profile is a set of domain rules the guest needs for a common
+  # service. Enabling a profile is shorthand for adding its rules to
+  # the policy — the declarative counterpart of a hand-written
+  # `soda policy allow domain …` for each domain.
+  #
+  # Profile rules are rendered *before* the user's declared rules, so a
+  # declared rule always wins on overlap (same dedup logic the gateway
+  # service rule uses).
+
+  profileRules = {
+    github = [
+      {
+        kind = "domain";
+        name = "github.com";
+        scope = "subdomains";
+        ports = "443";
+        proto = null;
+        cidr = null;
+      }
+      {
+        kind = "domain";
+        name = "raw.githubusercontent.com";
+        scope = "subdomains";
+        ports = "443";
+        proto = null;
+        cidr = null;
+      }
+    ];
+    nixos = [
+      {
+        kind = "domain";
+        name = "cache.nixos.org";
+        scope = "subdomains";
+        ports = "443";
+        proto = null;
+        cidr = null;
+      }
+      {
+        kind = "domain";
+        name = "channels.nixos.org";
+        scope = "subdomains";
+        ports = "443";
+        proto = null;
+        cidr = null;
+      }
+      {
+        kind = "domain";
+        name = "tarballs.nixos.org";
+        scope = "subdomains";
+        ports = "443";
+        proto = null;
+        cidr = null;
+      }
+      {
+        kind = "domain";
+        name = "releases.nixos.org";
+        scope = "subdomains";
+        ports = "443";
+        proto = null;
+        cidr = null;
+      }
+    ];
+  };
+
+  # Resolve an attrset of `name = bool` into the list of rules from
+  # enabled profiles, in stable (alphabetical) order.
+  expandProfiles =
+    profiles:
+    builtins.concatLists (
+      map (name: profileRules.${name}) (
+        lib.filter (name: profiles.${name} or false) (builtins.attrNames profileRules)
+      )
+    );
+
   ###### Rendering ######
 
   # A TOML basic string, escaped the way the `toml` crate escapes them.
@@ -898,13 +974,18 @@ let
         ports = null;
         proto = null;
       };
+      profiledRules = expandProfiles vm.policy.profiles;
       declaredRules = vm.policy.rules;
       # Validated first: rendering from these forces every rule's check,
       # so a bad rule fails the rebuild, not the first connection.
       rules = map (validateRule "${opt}.rules") (
-        declaredRules
+        profiledRules
+        ++ declaredRules
         ++ lib.optionals (
-          vm.gateway.enable && !(builtins.any (r: r.kind == "service" && r.name == "inference") declaredRules)
+          vm.gateway.enable
+          && !(builtins.any (r: r.kind == "service" && r.name == "inference") (
+            declaredRules ++ profiledRules
+          ))
         ) [ gatewayRule ]
       );
       blocklist = map (validateBlocklistEntry "${opt}.blocklist") vm.policy.blocklist;
@@ -1143,6 +1224,26 @@ let
 
   policyOptions = {
     options = {
+      profiles = lib.mkOption {
+        type = lib.types.attrsOf lib.types.bool;
+        default = { };
+        description = ''
+          Named bundles of common allowlist rules. Enabling a
+          profile is shorthand for adding its domain rules to the
+          policy. Available profiles:
+
+          - `github`: github.com and raw.githubusercontent.com on port 443
+          - `nixos`: cache.nixos.org, channels.nixos.org, tarballs.nixos.org, and releases.nixos.org on port 443
+
+          Example:
+
+          {
+            profiles.github = true;
+            profiles.nixos = true;
+          }
+        '';
+      };
+
       rules = lib.mkOption {
         type = lib.types.listOf (lib.types.submodule ruleOptions);
         default = [ ];
