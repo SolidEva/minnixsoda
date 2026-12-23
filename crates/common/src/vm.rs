@@ -744,7 +744,8 @@ mod tests {
     /// A scratch pair of roots for the `list_all` merge tests: `<base>/vms/`
     /// for definitions, `<base>/data/` for state.
     fn merge_roots(tag: &str) -> (PathBuf, PathBuf) {
-        let base = std::env::temp_dir().join(format!("minnixsoda-merge-{tag}-{}", std::process::id()));
+        let base =
+            std::env::temp_dir().join(format!("minnixsoda-merge-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         let (vms, data) = (base.join("vms"), base.join("data"));
         std::fs::create_dir_all(&vms).unwrap();
@@ -842,11 +843,9 @@ mod tests {
         let base =
             std::env::temp_dir().join(format!("minnixsoda-merge-missing-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
-        assert!(
-            list_all_in(&base.join("vms"), &base.join("data"))
-                .unwrap()
-                .is_empty()
-        );
+        assert!(list_all_in(&base.join("vms"), &base.join("data"))
+            .unwrap()
+            .is_empty());
     }
 
     /// A declared VM's definition (ADR-0022), shaped like the ADR's example.

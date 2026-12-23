@@ -41,7 +41,10 @@ pub async fn run(path: PathBuf, events: broadcast::Receiver<Event>) {
                 eprintln!("minnixsoda event log ({}): {e}", path.display());
             }
         }
-        Err(e) => eprintln!("minnixsoda event log ({}): open failed: {e}", path.display()),
+        Err(e) => eprintln!(
+            "minnixsoda event log ({}): open failed: {e}",
+            path.display()
+        ),
     }
 }
 

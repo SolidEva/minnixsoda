@@ -5,8 +5,8 @@
 //! or `OLLAMA_HOST=http://inference.minnixsoda.internal`.
 
 use hyper::{Method, StatusCode};
-use serde_json::{json, Value};
 use minnixsoda_common::provider::ProviderApi;
+use serde_json::{json, Value};
 
 /// An API format, as seen by the guest.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

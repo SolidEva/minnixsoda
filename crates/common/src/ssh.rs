@@ -316,7 +316,11 @@ mod tests {
 
     fn scratch(name: &str) -> PathBuf {
         let mut p = std::env::temp_dir();
-        p.push(format!("minnixsoda-ssh-test-{}-{}", std::process::id(), name));
+        p.push(format!(
+            "minnixsoda-ssh-test-{}-{}",
+            std::process::id(),
+            name
+        ));
         let _ = std::fs::remove_dir_all(&p);
         p
     }

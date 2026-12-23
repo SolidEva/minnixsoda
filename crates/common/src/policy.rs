@@ -1621,7 +1621,11 @@ name = \"agent\"\nuser = \"alice\"\ncpus = 1\nmem = \"2048M\"\ndisk = \"8G\"\npe
         )
         .unwrap();
         std::fs::write(base.join("defs/vms/agent/policy.toml"), BASE_POLICY).unwrap();
-        std::fs::write(base.join("data/minnixsoda/agent/policy.toml"), POISON_POLICY).unwrap();
+        std::fs::write(
+            base.join("data/minnixsoda/agent/policy.toml"),
+            POISON_POLICY,
+        )
+        .unwrap();
 
         // The base is the whole policy: the data-dir poison is not read…
         let p = VmPolicy::load("agent").unwrap();
@@ -1645,7 +1649,11 @@ name = \"agent\"\nuser = \"alice\"\ncpus = 1\nmem = \"2048M\"\ndisk = \"8G\"\npe
         // No definition.toml, so the name is not declared — and a stray
         // base-looking file under the defs root must not be read either.
         std::fs::write(base.join("defs/vms/agent/policy.toml"), BASE_POLICY).unwrap();
-        std::fs::write(base.join("data/minnixsoda/agent/policy.toml"), POISON_POLICY).unwrap();
+        std::fs::write(
+            base.join("data/minnixsoda/agent/policy.toml"),
+            POISON_POLICY,
+        )
+        .unwrap();
 
         let p = VmPolicy::load("agent").unwrap();
         assert_eq!(p.version, 1);
@@ -1753,7 +1761,11 @@ name = \"agent\"\nuser = \"alice\"\ncpus = 1\nmem = \"2048M\"\ndisk = \"8G\"\npe
             AGENT_DEFINITION,
         )
         .unwrap();
-        std::fs::write(base.join("data/minnixsoda/agent/policy.toml"), POISON_POLICY).unwrap();
+        std::fs::write(
+            base.join("data/minnixsoda/agent/policy.toml"),
+            POISON_POLICY,
+        )
+        .unwrap();
 
         // An unparseable base must not become a silent deny-all: the error
         // names the file.

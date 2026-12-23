@@ -17,8 +17,8 @@
 //! one token per chunk, so the count is the gateway's estimate of the output
 //! (ADR-0020).
 
-use serde_json::Value;
 use minnixsoda_common::event::Tokens;
+use serde_json::Value;
 
 /// Longest line kept while looking for usage. A usage line is small; longer
 /// lines are content, and are skipped instead of buffered without bound.

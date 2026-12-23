@@ -11,8 +11,8 @@
 use std::time::Instant;
 
 use hyper::StatusCode;
-use serde_json::Value;
 use minnixsoda_common::provider::{Provider, ProviderApi};
+use serde_json::Value;
 
 use crate::creds::Credentials;
 use crate::{auth_header, error_chain, http_client, read_error_body};

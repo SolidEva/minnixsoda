@@ -18,11 +18,7 @@ mod sync;
 mod tui;
 
 #[derive(Parser)]
-#[command(
-    name = "soda",
-    version,
-    about = "NixOS microVM sandbox"
-)]
+#[command(name = "soda", version, about = "NixOS microVM sandbox")]
 struct Cli {
     #[command(subcommand)]
     cmd: Cmd,
@@ -498,7 +494,8 @@ fn create(
     minnixsoda_common::storage::parse_size(disk).map_err(|e| anyhow::anyhow!("--disk: {e}"))?;
     minnixsoda_common::storage::parse_mem_mib(mem).map_err(|e| anyhow::anyhow!("--mem: {e}"))?;
     if let Some(h) = home_disk {
-        minnixsoda_common::storage::parse_size(h).map_err(|e| anyhow::anyhow!("--home-disk: {e}"))?;
+        minnixsoda_common::storage::parse_size(h)
+            .map_err(|e| anyhow::anyhow!("--home-disk: {e}"))?;
     }
 
     // Resolve and merge the profiles before any side effects too, so an unknown

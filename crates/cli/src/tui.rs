@@ -4260,7 +4260,8 @@ mod tests {
 
     #[test]
     fn n_cycles_and_persists_the_notify_mode() {
-        let dir = std::env::temp_dir().join(format!("minnixsoda-tui-notify-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("minnixsoda-tui-notify-{}", std::process::id()));
         let mut a = app();
         a.notify_path = dir.join("tui.toml");
         assert_eq!(a.notify, NotifyMode::All);
