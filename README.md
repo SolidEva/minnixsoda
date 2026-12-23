@@ -323,6 +323,51 @@ or like this
 }
 ```
 
+### syncing projects with git
+
+Use `soda git push <vm> (branch name)` and `soda git pull <vm> (branch name)` to sync a repo between the host and a guest using git.
+
+`soda git push <vm> (branch name)` pushes the specified branch in the current git repo to
+the guest vms `/var/work/project` directory. If you omit the branch name, then the
+current branch is used. If the repo does not yet exist on the guest, `soda` initializes
+it.
+
+```
+❱ soda git push examplevm
+initialized the guest work dir /var/work/project as a git repo (branch 'git_sync')
+git push: pushing 'git_sync' -> examplevm:/var/work/project
+Enumerating objects: 1466, done.
+Counting objects: 100% (1466/1466), done.
+Delta compression using up to 32 threads
+Compressing objects: 100% (957/957), done.
+Writing objects: 100% (1466/1466), 2.02 MiB | 69.10 MiB/s, done.
+Total 1466 (delta 915), reused 793 (delta 488), pack-reused 0 (from 0)
+remote: Resolving deltas: 100% (915/915), done.
+To ext::soda git-proxy examplevm --user root %S
+ * [new branch]      git_sync -> git_sync
+in sync: examplevm's checkout now matches host 'git_sync'
+```
+
+`soda git pull <vm> (branch name)` does the opposite and pulls changes from the guest vm into
+the git repo on the host. Host changes are not overwritten without user consent.
+
+```
+❱ soda git pull examplevm
+remote: Enumerating objects: 5, done.
+remote: Counting objects: 100% (5/5), done.
+remote: Compressing objects: 100% (3/3), done.
+remote: Total 3 (delta 2), reused 0 (delta 0), pack-reused 0 (from 0)
+Unpacking objects: 100% (3/3), 268 bytes | 268.00 KiB/s, done.
+From ext::soda git-proxy examplevm --user root %S
+   1300bd2..2f341d6  main       -> examplevm/main
+git pull: fetched 'main' from examplevm
+Updating 1300bd2..2f341d6
+Fast-forward
+ README.md | 2 ++
+ 1 file changed, 2 insertions(+)
+in sync: host 'main' matches examplevm
+```
+
 ### rsync / file copy
 
 Inside your project folder, do
@@ -361,21 +406,6 @@ matches, in both directions. The rules are always read from the host side — a
 pull is filtered by your host `.gitignore`, by design. Use
 `--dont-use-gitignore` to sync them anyway.
 
-### syncing projects with git
-
-For this, first set up a new remote that points to the VM using a `soda` helper.
-
-```
-soda git-remote examplevm
-added remote 'examplevm' -> ext::soda git-proxy examplevm --user root %S
-  now: git push examplevm <branch> (lands as host/<branch> in the VM; merge it there) / git pull examplevm
-```
-
-Once you push to this remote, your local repository will end up inside the VM at `/var/work/project`
-under the `ref` namespace `host`.
-To work on `main`, do `git checkout -b main host/main`.
-When you commit inside the VM, fetch new commits into the host using `git fetch examplevm`. You can
-then review these commits (e.g. `git show examplevm/main`) and merge / cherry-pick them.
 
 ### Stopping a VM
 

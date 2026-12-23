@@ -35,6 +35,18 @@ use minnixsoda_common::ssh::{rsync_bin, ssh_rsh_command, tool_key_path, SshEndpo
 /// operates on its contents.
 pub(crate) const DEFAULT_REMOTE_DIR: &str = "/var/work/project";
 
+/// Environment override for the guest work dir the git sync commands operate
+/// on. The packaged tool never needs it (the guest's `minnixsoda-git-init`
+/// owns the dir); it exists so the end-to-end sync tests can stand the guest
+/// up in a temp dir instead of the real one.
+const REMOTE_DIR_ENV: &str = "MINNIXSODA_GUEST_DIR";
+
+/// The guest work dir the git sync commands use ([`DEFAULT_REMOTE_DIR`], or
+/// `$MINNIXSODA_GUEST_DIR` when set — tests).
+pub(crate) fn remote_dir() -> String {
+    std::env::var(REMOTE_DIR_ENV).unwrap_or_else(|_| DEFAULT_REMOTE_DIR.to_string())
+}
+
 /// Options common to both directions, resolved from the CLI.
 pub struct SyncArgs {
     pub vm: String,

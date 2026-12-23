@@ -31,6 +31,42 @@ pub fn remote_ext_url(vm: &str, user: &str) -> String {
     )
 }
 
+/// The remote refspec `soda git push` pins per invocation: the branch lands in
+/// the guest's `refs/heads/*`, checked out in place by the guest's
+/// `receive.denyCurrentBranch = updateInstead` (ADR-0023). Forced, like the
+/// `host/*` mirror it replaces: the branch only ever holds the host's history,
+/// so a rebased host branch just replaces the guest's copy of it.
+pub fn sync_push_refspec(branch: &str) -> String {
+    format!("+refs/heads/{branch}:refs/heads/{branch}")
+}
+
+/// A git ref name, validated the same way the guest's init script validates a
+/// remote name: no leading `-`, no ASCII control characters, no `..`, no space,
+/// no `~^:?*[`, and not ending in `.` or `/` (the rules `git check-ref-format`
+/// enforces). Branch names are the one piece of these command lines a user
+/// types, and they are spliced into both ssh-side and local git argv.
+pub fn validate_branch(branch: &str) -> Result<(), String> {
+    let ok = !branch.is_empty()
+        && !branch.starts_with('-')
+        && !branch.ends_with('/')
+        && !branch.ends_with('.')
+        && !branch.ends_with(".lock")
+        && !branch.contains("..")
+        && !branch.contains("//")
+        && !branch.contains('@')
+        && !branch
+            .chars()
+            .any(|c| c.is_control() || matches!(c, ' ' | '~' | '^' | ':' | '?' | '*' | '['));
+    if ok {
+        Ok(())
+    } else {
+        Err(format!(
+            "invalid branch name '{branch}': use a plain branch name \
+             (no leading '-', '..', '@', spaces, or ~^:?*[ characters)"
+        ))
+    }
+}
+
 /// Escapes `s` per git-remote-ext(1)'s own grammar: `%` must become `%%` and
 /// a literal space must become `% ` (percent order matters — escaping `%`
 /// first means the `%` introduced by the space rule is never re-escaped).
@@ -53,5 +89,26 @@ mod tests {
         assert_eq!(remote_ext_escape("100%"), "100%%");
         assert_eq!(remote_ext_escape("a b"), "a% b");
         assert_eq!(remote_ext_escape("a% b"), "a%%% b");
+    }
+
+    #[test]
+    fn sync_refspecs_target_heads_and_vm_namespaces() {
+        assert_eq!(
+            sync_push_refspec("main"),
+            "+refs/heads/main:refs/heads/main"
+        );
+    }
+
+    #[test]
+    fn validate_branch_accepts_ordinary_names_and_rejects_odd_ones() {
+        assert!(validate_branch("main").is_ok());
+        assert!(validate_branch("feat/a-b_c1").is_ok());
+        assert!(validate_branch("").is_err());
+        assert!(validate_branch("-x").is_err()); // argv injection
+        assert!(validate_branch("a..b").is_err());
+        assert!(validate_branch("a b").is_err());
+        assert!(validate_branch("feat@{u}").is_err());
+        assert!(validate_branch("main.lock").is_err());
+        assert!(validate_branch("a\u{7f}b").is_err());
     }
 }

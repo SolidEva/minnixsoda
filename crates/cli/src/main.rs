@@ -141,6 +141,11 @@ enum Cmd {
         #[arg(long)]
         remove: bool,
     },
+    /// guarded git sync with a running VM's work dir (ADR-0023)
+    Git {
+        #[command(subcommand)]
+        action: GitAction,
+    },
     /// internal: the `ext::` transport helper git invokes once per push/fetch
     /// Never run this directly!
     #[command(hide = true)]
@@ -274,6 +279,39 @@ enum BlockWhat {
     },
 }
 
+/// `soda git <action>`: the guarded branch sync commands (ADR-0023).
+#[derive(Subcommand)]
+enum GitAction {
+    /// sync a branch from the host into a running VM's work dir (checks it
+    /// out there; refuses on uncommitted changes on either side)
+    Push {
+        #[arg(add = ArgValueCandidates::new(complete::vms))]
+        name: String,
+        /// the branch to sync (default: the checked-out one)
+        branch: Option<String>,
+        #[arg(long, short = 'l', default_value = "root")]
+        user: String,
+        /// overwrite the guest's branch with the host's, discarding guest
+        /// commits it doesn't have; also repoint a non-minnixsoda remote of
+        /// the same name
+        #[arg(long)]
+        force: bool,
+    },
+    /// sync a branch from a running VM's work dir into the host cwd (checks
+    /// it out here when it doesn't exist yet; refuses on uncommitted changes)
+    Pull {
+        #[arg(add = ArgValueCandidates::new(complete::vms))]
+        name: String,
+        /// the branch to sync (default: the checked-out one)
+        branch: Option<String>,
+        #[arg(long, short = 'l', default_value = "root")]
+        user: String,
+        /// repoint a non-minnixsoda remote of the same name
+        #[arg(long)]
+        force: bool,
+    },
+}
+
 #[derive(Subcommand)]
 enum PolicyAction {
     Show(PolicyTarget),
@@ -334,6 +372,16 @@ enum ProfileAction {
 
 fn parse_persist(s: &str) -> Result<Persist, String> {
     s.parse()
+}
+
+/// The explicit branch argument, or the cwd's current branch when omitted
+/// (both sync commands sync "the branch you are on" by default).
+fn branch_or_current(branch: Option<String>) -> anyhow::Result<String> {
+    match branch {
+        Some(b) => Ok(b),
+        None => git::current_branch()?
+            .ok_or_else(|| anyhow::anyhow!("detached HEAD — pass the branch to sync explicitly")),
+    }
 }
 
 fn main() -> anyhow::Result<()> {
@@ -433,6 +481,36 @@ fn main() -> anyhow::Result<()> {
             force,
             remove,
         } => git::git_remote(&name, &user, force, remove),
+        Cmd::Git { action } => match action {
+            GitAction::Push {
+                name,
+                branch,
+                user,
+                force,
+            } => {
+                let branch = branch_or_current(branch)?;
+                git::git_push(&git::SyncCmdArgs {
+                    vm: name,
+                    user,
+                    branch,
+                    force,
+                })
+            }
+            GitAction::Pull {
+                name,
+                branch,
+                user,
+                force,
+            } => {
+                let branch = branch_or_current(branch)?;
+                git::git_pull(&git::SyncCmdArgs {
+                    vm: name,
+                    user,
+                    branch,
+                    force,
+                })
+            }
+        },
         Cmd::GitProxy {
             name,
             user,

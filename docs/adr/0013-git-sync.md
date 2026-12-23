@@ -3,7 +3,9 @@
 - **Status:** Accepted
 - **Date:** 2026-10-06
 - **Deciders:** Project team
-- **Supersedes / Superseded by:** —
+- **Supersedes / Superseded by:** Amended by [ADR-0023](0023-guarded-git-sync.md)
+  (adds guarded `soda git push`/`git pull` on top of this remote; unwrapped
+  `git push`/`git pull` unchanged)
 
 ## Context
 

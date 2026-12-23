@@ -7,6 +7,7 @@
   cloud-hypervisor,
   passt,
   erofs-utils,
+  git,
   nftables,
   iproute2,
   openssh,
@@ -44,6 +45,7 @@ rustPlatform.buildRustPackage {
   nativeBuildInputs = [
     makeWrapper
     installShellFiles
+    git
   ];
 
   # Pin every host tool minnixsoda drives at runtime (ADR-0010): each call
