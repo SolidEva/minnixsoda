@@ -2,6 +2,8 @@
 
 ![minnixsoda](./assets/logo.png)
 
+> logo by https://github.com/sourpup
+
 microVMs for agents, analyses and experiments powered by NixOS
 
 ![minnixsoda tui](./docs/assets/tui.gif)
