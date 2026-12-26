@@ -30,7 +30,7 @@ use tokio::sync::broadcast;
 use minnixsoda_common::event::{now_ts, Event};
 use minnixsoda_common::paths;
 use minnixsoda_common::policy::VmPolicy;
-use minnixsoda_common::protocol::{Request, Response};
+use minnixsoda_common::protocol::{Request, Response, VmStatus};
 use minnixsoda_common::quota::Balances;
 
 /// The VM-runtime operations the control socket dispatches to. Methods are
@@ -38,8 +38,9 @@ use minnixsoda_common::quota::Balances;
 /// locks) or fire a signal, so they must not block — the [`ControlServer`] owns
 /// all the async socket I/O.
 pub trait ControlHandler: Send + Sync + 'static {
-    /// `(state, policy_version)` for `status`.
-    fn status(&self) -> (String, u32);
+    /// The running VM's state, live policy version, and policy mode — its
+    /// start-time overlay stance (ADR-0022) — for `status`.
+    fn status(&self) -> VmStatus;
     /// The live effective policy for `policy.get`.
     fn policy_get(&self) -> VmPolicy;
     /// Replace the live policy (`policy.set`). `Err(msg)` → `Response::Error`.
@@ -167,12 +168,17 @@ async fn serve_conn<H: ControlHandler>(stream: UnixStream, handler: Arc<H>) -> i
 
         match req {
             Request::Status => {
-                let (state, policy_version) = handler.status();
+                let VmStatus {
+                    state,
+                    policy_version,
+                    policy_mode,
+                } = handler.status();
                 write_line(
                     &mut wr,
                     &Response::Status {
                         state,
                         policy_version,
+                        policy_mode,
                     },
                 )
                 .await?;
@@ -361,6 +367,7 @@ mod tests {
     use std::sync::Mutex;
 
     use minnixsoda_common::event::{Event, Verdict};
+    use minnixsoda_common::policy::PolicyMode;
 
     /// In-memory stand-in for the supervisor's runtime state.
     struct MockHandler {
@@ -388,8 +395,12 @@ mod tests {
     }
 
     impl ControlHandler for MockHandler {
-        fn status(&self) -> (String, u32) {
-            ("running".into(), self.policy.lock().unwrap().version)
+        fn status(&self) -> VmStatus {
+            VmStatus {
+                state: "running".into(),
+                policy_version: self.policy.lock().unwrap().version,
+                policy_mode: PolicyMode::User,
+            }
         }
         fn policy_get(&self) -> VmPolicy {
             self.policy.lock().unwrap().clone()
@@ -444,9 +455,11 @@ mod tests {
             Response::Status {
                 state,
                 policy_version,
+                policy_mode,
             } => {
                 assert_eq!(state, "running");
                 assert_eq!(policy_version, 1);
+                assert_eq!(policy_mode, PolicyMode::User);
             }
             other => panic!("unexpected response: {other:?}"),
         }

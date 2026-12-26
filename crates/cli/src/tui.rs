@@ -70,7 +70,8 @@ use minnixsoda_common::blocklist::overridden_by;
 use minnixsoda_common::event::{DnsVerdict, Event, RefusalReason, Verdict};
 use minnixsoda_common::paths;
 use minnixsoda_common::policy::{
-    BlocklistEntry, DomainScope, GatewayConfig, ModelAlias, PolicyFile, QuotaMode, Rule, VmPolicy,
+    BlocklistEntry, DomainScope, GatewayConfig, ModelAlias, PolicyFile, PolicyMode, QuotaMode,
+    Rule, VmPolicy,
 };
 use minnixsoda_common::protocol::{Request, Response};
 use minnixsoda_common::quota::{self, Balances, Entry, Ledger, Reason};
@@ -1582,7 +1583,9 @@ pub fn run(vm: &str) -> anyhow::Result<()> {
         // policy probe on throwaway connections (subscribe consumes its client).
         let meta = VmMeta::load(vm).ok();
         let boot = boot_time(vm);
-        let (state, _pv) = fetch_status(vm).await.unwrap_or_else(|| ("?".into(), 0));
+        let (state, _pv, _policy_mode) = fetch_status(vm)
+            .await
+            .unwrap_or_else(|| ("?".into(), 0, PolicyMode::User));
         let policy = fetch_policy(vm)
             .await
             .map(PolicyView::from)
@@ -1632,15 +1635,37 @@ fn boot_time(vm: &str) -> Option<SystemTime> {
 }
 
 /// Best-effort `status` probe on a short-lived connection.
-async fn fetch_status(vm: &str) -> Option<(String, u32)> {
+async fn fetch_status(vm: &str) -> Option<(String, u32, PolicyMode)> {
     let mut c = ControlClient::connect(vm).await.ok()?;
     match c.request(&Request::Status).await.ok()? {
         Response::Status {
             state,
             policy_version,
-        } => Some((state, policy_version)),
+            policy_mode,
+        } => Some((state, policy_version, policy_mode)),
         _ => None,
     }
+}
+
+/// The mode that governs `vm`'s policy edits right now (ADR-0022): the TUI
+/// only drives a live supervisor, so this is its start-time snapshot,
+/// fetched per action because it cannot change while the VM runs.
+async fn policy_mode_now(vm: &str) -> anyhow::Result<PolicyMode> {
+    match fetch_status(vm).await {
+        Some((_, _, mode)) => Ok(mode),
+        None => anyhow::bail!("cannot reach '{vm}' — is it still running?"),
+    }
+}
+
+/// The gate the policy quick-actions share (ADR-0022): a declared VM that
+/// does not allow runtime overlays refuses the action with the same
+/// pointer at the host config the CLI verbs use.
+async fn refuse_locked_edit(vm: &str, mode: PolicyMode) -> anyhow::Result<()> {
+    if mode == PolicyMode::Base {
+        let definition = minnixsoda_common::policy::policy_mode(vm).unwrap_or(PolicyMode::Base);
+        anyhow::bail!("{}", crate::locked_policy_edit_msg(vm, definition));
+    }
+    Ok(())
 }
 
 /// Best-effort `policy.get` on a short-lived connection (the policy panel's rules
@@ -1662,12 +1687,14 @@ async fn fetch_policy(vm: &str) -> Option<VmPolicy> {
 /// the file isn't necessarily live (a failed push, a hand edit), and approving a
 /// request against one the supervisor lacks would be refused by the proxy.
 async fn apply_allow(vm: &str, target: &AllowTarget) -> anyhow::Result<(VmPolicy, String)> {
-    // Approving *is* a rule, and a declared VM's policy is the host
-    // config's (ADR-0022): there is no runtime-editable file to add it to,
-    // so the approval is refused rather than recorded-but-ignored.
-    crate::refuse_declared_policy_edit(vm)?;
+    // Approving *is* a rule. A declared VM that does not allow runtime
+    // overlays (ADR-0022) has no runtime-editable file to add it to, so the
+    // approval is refused rather than recorded-but-ignored; one that allows
+    // them lands the rule in the overlay and pushes base ∪ overlay.
+    let mode = policy_mode_now(vm).await?;
+    refuse_locked_edit(vm, mode).await?;
     let _lock = PolicyFile::lock(vm)?;
-    let mut file = PolicyFile::load(vm).map_err(|e| anyhow::anyhow!("reading policy: {e}"))?;
+    let mut file = crate::load_editable_file(vm, mode)?;
     let (added, summary) = match target {
         AllowTarget::Resolve(name) => (
             file.add_resolve(name, DomainScope::Subdomains)
@@ -1695,9 +1722,9 @@ async fn apply_allow(vm: &str, target: &AllowTarget) -> anyhow::Result<(VmPolicy
         }
     };
     let policy = if added {
-        save_bumped(vm, &mut file)?
+        crate::validate_and_save(vm, &mut file, mode)?
     } else {
-        file.policy().map_err(|e| anyhow::anyhow!(e))?
+        crate::effective_policy(vm, &file.policy().map_err(|e| anyhow::anyhow!(e))?, mode)?
     };
 
     let mut client = ControlClient::connect(vm)
@@ -1716,38 +1743,21 @@ async fn apply_allow(vm: &str, target: &AllowTarget) -> anyhow::Result<(VmPolicy
     }
 }
 
-/// Validate that the edited policy compiles (fail-closed), bump its version and
-/// save `policy.toml` — comments preserved — returning the saved policy.
-fn save_bumped(vm: &str, file: &mut PolicyFile) -> anyhow::Result<VmPolicy> {
-    use minnixsoda_common::allowlist::Allowlist;
-
-    let policy = file
-        .policy()
-        .map_err(|e| anyhow::anyhow!("invalid policy: {e}"))?;
-    Allowlist::from_policy(&policy).map_err(|e| anyhow::anyhow!("invalid policy: {e}"))?;
-    policy
-        .validate_models()
-        .map_err(|e| anyhow::anyhow!("invalid policy: {e}"))?;
-    file.set_version(policy.version + 1);
-    file.save(vm)
-        .map_err(|e| anyhow::anyhow!("writing policy.toml: {e}"))?;
-    file.policy().map_err(|e| anyhow::anyhow!(e))
-}
-
 /// Add `entry` to the blocklist and push the policy live, which is what denying a
 /// request does (ADR-0021): the supervisor's sweep refuses the row and any others
 /// the entry covers, with this as their reason. A duplicate writes nothing but
 /// still pushes, like [`apply_allow`]. A row that expired in the meantime still
 /// records: the decision was about the destination, not that one attempt.
 async fn apply_block(vm: &str, entry: &BlocklistEntry) -> anyhow::Result<(VmPolicy, String)> {
-    crate::refuse_declared_policy_edit(vm)?;
+    let mode = policy_mode_now(vm).await?;
+    refuse_locked_edit(vm, mode).await?;
     let _lock = PolicyFile::lock(vm)?;
-    let mut file = PolicyFile::load(vm).map_err(|e| anyhow::anyhow!("reading policy: {e}"))?;
+    let mut file = crate::load_editable_file(vm, mode)?;
     let added = file.add_blocklist(entry).map_err(|e| anyhow::anyhow!(e))?;
     let policy = if added {
-        save_bumped(vm, &mut file)?
+        crate::validate_and_save(vm, &mut file, mode)?
     } else {
-        file.policy().map_err(|e| anyhow::anyhow!(e))?
+        crate::effective_policy(vm, &file.policy().map_err(|e| anyhow::anyhow!(e))?, mode)?
     };
     push_policy(vm, &policy).await?;
     let summary = format!("blocked {} (v{})", fmt_block(entry), policy.version);
@@ -1756,16 +1766,17 @@ async fn apply_block(vm: &str, entry: &BlocklistEntry) -> anyhow::Result<(VmPoli
 
 /// Remove `entries` from the blocklist and push the policy live.
 async fn apply_unblock(vm: &str, entries: &[BlocklistEntry]) -> anyhow::Result<(VmPolicy, String)> {
-    crate::refuse_declared_policy_edit(vm)?;
+    let mode = policy_mode_now(vm).await?;
+    refuse_locked_edit(vm, mode).await?;
     let _lock = PolicyFile::lock(vm)?;
-    let mut file = PolicyFile::load(vm).map_err(|e| anyhow::anyhow!("reading policy: {e}"))?;
+    let mut file = crate::load_editable_file(vm, mode)?;
     let removed = file
         .remove_blocklist(|e| entries.contains(e))
         .map_err(|e| anyhow::anyhow!(e))?;
     let policy = if removed > 0 {
-        save_bumped(vm, &mut file)?
+        crate::validate_and_save(vm, &mut file, mode)?
     } else {
-        file.policy().map_err(|e| anyhow::anyhow!(e))?
+        crate::effective_policy(vm, &file.policy().map_err(|e| anyhow::anyhow!(e))?, mode)?
     };
     push_policy(vm, &policy).await?;
     let summary = format!("unblocked {removed} (v{})", policy.version);
@@ -1797,20 +1808,21 @@ async fn push_policy(vm: &str, policy: &VmPolicy) -> anyhow::Result<()> {
 /// (so the panel refreshes without a round trip) and a human summary. A `spec`
 /// that matches nothing short-circuits with no version bump.
 async fn apply_revoke(vm: &str, spec: &str) -> anyhow::Result<(VmPolicy, String)> {
-    crate::refuse_declared_policy_edit(vm)?;
+    let mode = policy_mode_now(vm).await?;
+    refuse_locked_edit(vm, mode).await?;
     let _lock = PolicyFile::lock(vm)?;
-    let mut file = PolicyFile::load(vm).map_err(|e| anyhow::anyhow!("reading policy: {e}"))?;
+    let mut file = crate::load_editable_file(vm, mode)?;
     let removed = file.remove_matching(spec).map_err(|e| anyhow::anyhow!(e))?;
     if removed == 0 {
         // Nothing persisted matched (e.g. the panel was stale) — no-op.
         return Ok((
-            file.policy().map_err(|e| anyhow::anyhow!(e))?,
+            crate::effective_policy(vm, &file.policy().map_err(|e| anyhow::anyhow!(e))?, mode)?,
             format!("no rule matching '{spec}'"),
         ));
     }
 
     // A removal can't introduce a bad rule, but keep the same discipline.
-    let policy = save_bumped(vm, &mut file)?;
+    let policy = crate::validate_and_save(vm, &mut file, mode)?;
 
     let mut client = ControlClient::connect(vm)
         .await
@@ -1930,12 +1942,13 @@ async fn apply_metering(
     alias: &str,
     mode: QuotaMode,
 ) -> anyhow::Result<(VmPolicy, String)> {
-    crate::refuse_declared_policy_edit(vm)?;
+    let policy_mode = policy_mode_now(vm).await?;
+    crate::gateway::refuse_declared_gateway_edit(vm)?;
     let _lock = PolicyFile::lock(vm)?;
-    let mut file = PolicyFile::load(vm).map_err(|e| anyhow::anyhow!("reading policy: {e}"))?;
+    let mut file = crate::load_editable_file(vm, policy_mode)?;
     file.set_quota_mode(Some(alias), mode)
         .map_err(|e| anyhow::anyhow!(e))?;
-    let policy = save_bumped(vm, &mut file)?;
+    let policy = crate::validate_and_save(vm, &mut file, policy_mode)?;
     let word = match mode {
         QuotaMode::Unlimited => "unlimited",
         QuotaMode::Limited => "limited",

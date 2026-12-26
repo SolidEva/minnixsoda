@@ -50,6 +50,14 @@ pub struct VmDefinition {
     /// What survives a stop (ADR-0014), the same vocabulary as
     /// `create --persist`.
     pub persist: Persist,
+    /// Whether the runtime editing verbs may overlay rules onto the base
+    /// policy (ADR-0022): the data-dir `policy.toml` becomes an additive
+    /// overlay — effective policy = base ∪ overlay — instead of a file
+    /// nothing reads. Rendered as `allowRuntimeOverlays`; older renders
+    /// without the key parse as `false`. The supervisor snapshots it at
+    /// start, so for a running VM it changes only via a stop/start.
+    #[serde(rename = "allowRuntimeOverlays", default)]
+    pub allow_runtime_overlays: bool,
 }
 
 impl VmDefinition {
@@ -209,7 +217,7 @@ mod tests {
     fn sample(vm: &str) -> String {
         format!(
             "name = \"{vm}\"\ncpus = 12\nmem = \"4G\"\ndisk = \"8G\"\n\
-             homeDisk = \"1G\"\npersist = \"home\"\n"
+             homeDisk = \"1G\"\npersist = \"home\"\nallowRuntimeOverlays = false\n"
         )
     }
 
@@ -222,12 +230,15 @@ mod tests {
             disk: "8G".to_string(),
             home_disk: Some("1G".to_string()),
             persist: Persist::Home,
+            allow_runtime_overlays: true,
         };
         let text = toml::to_string(&def).unwrap();
         // The keys the NixOS module must render (chunk 8 builds against
-        // this), including the ADR's camelCase `homeDisk`.
+        // this), including the ADR's camelCase `homeDisk` and
+        // `allowRuntimeOverlays`.
         assert!(text.contains("homeDisk = \"1G\""), "{text}");
         assert!(text.contains("persist = \"home\""), "{text}");
+        assert!(text.contains("allowRuntimeOverlays = true"), "{text}");
         assert_eq!(toml::from_str::<VmDefinition>(&text).unwrap(), def);
     }
 
@@ -302,6 +313,30 @@ mod tests {
         write_definition(&root, "agent", &legacy);
         let def = VmDefinition::load_in(&root, "agent").unwrap();
         assert_eq!(def.name, "agent");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_definition_without_the_overlay_key_disallows_overlays() {
+        // A definition rendered before `allowRuntimeOverlays` existed has no
+        // such key; it must load as `false` (deny runtime overlays), the
+        // posture every pre-overlay generation has.
+        let root = scratch_root("legacy-overlays");
+        let legacy = sample("agent").replace("allowRuntimeOverlays = false\n", "");
+        write_definition(&root, "agent", &legacy);
+        let def = VmDefinition::load_in(&root, "agent").unwrap();
+        assert!(!def.allow_runtime_overlays);
+        // …and one rendered with it true loads true.
+        write_definition(
+            &root,
+            "agent",
+            &legacy.replace("cpus = 12", "cpus = 12\nallowRuntimeOverlays = true"),
+        );
+        assert!(
+            VmDefinition::load_in(&root, "agent")
+                .unwrap()
+                .allow_runtime_overlays
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 

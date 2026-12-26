@@ -20,14 +20,21 @@
 #   6. `soda rm` deletes only the data dir and says the definition remains;
 #      the next `start` re-materializes the VM.
 #
-# The policy subtests pin ADR-0022's "for now" rules with real egress
-# probes against a listener on the machine itself: the guest may reach the
-# allowed port and not the blocklisted one; the runtime editing verbs
-# (`soda policy allow`, `policy edit`) are refused with a pointer at
-# `minnixsoda.vms.agent.policy`; a poison `policy.toml` written into the data
-# dir is not consulted (a restart keeps enforcing the definition); and a
-# host-config policy change reaches a running VM only via `soda policy
-# push` — the switch never touches it — and at the next start on its own.
+# The policy subtests pin ADR-0022's rules with real egress probes
+# against a listener on the machine itself: the guest may reach the
+# allowed port and not the blocklisted one; for a VM that does not allow
+# runtime overlays (the default) the runtime editing verbs (`soda policy
+# allow`, `policy edit`) are refused with a pointer at
+# `minnixsoda.vms.agent.policy` and a poison `policy.toml` written into
+# the data dir is not consulted (a restart keeps enforcing the
+# definition); and a host-config policy change reaches a running VM only
+# via `soda policy push` — the switch never touches it — and at the next
+# start on its own. The `ov` subtests pin the overlay tier: a VM declared
+# with `policy.allowRuntimeOverlays = true` merges runtime rules over its
+# base live, the base owns the gateway settings (a hand-written
+# `[gateway]` in the overlay is refused at the merge), and the stance is
+# sealed at start — flipping the option mid-run changes nothing until the
+# stop/start that picks it up.
 #
 # Like persist-modes/start-ssh-ready, the test VM has no network, so the
 # guest cannot be nix-built at `start` time: it is prebuilt here and handed
@@ -201,6 +208,24 @@ in
       };
     };
 
+    # A third declared VM that allows runtime policy overlays (ADR-0022's
+    # base ∪ overlay): its base allows the probe target on 8099 only; the
+    # overlay subtests below add 8098 at runtime and prove the merge, the
+    # base-owned settings, and the stop/start-only stance change.
+    minnixsoda.vms.ov = vmConfig // {
+      policy = {
+        allowRuntimeOverlays = true;
+        rules = [
+          {
+            kind = "ip";
+            cidr = policyTarget;
+            ports = "8099";
+            proto = "tcp";
+          }
+        ];
+      };
+    };
+
     # A host-declared provider (ADR-0022): the bytes are module-render's;
     # this test pins that the *CLI* sees the host declaration — `provider
     # ls` marks it `host`, `provider show` resolves it — and that a
@@ -232,6 +257,14 @@ in
         }
       ];
     };
+
+    # The stance flip of the overlay subtests (ADR-0022): a second
+    # generation with ov's overlays turned back off, built (and
+    # GC-rooted) with this one. Activating it must not change what the
+    # *running* ov accepts — the stance is sealed at start — only what a
+    # stop/start picks up.
+    specialisation.overlays-off.configuration.minnixsoda.vms.ov.policy.allowRuntimeOverlays =
+      lib.mkForce false;
 
     # The egress targets: the test script assigns ${policyTarget} to the
     # machine, and these listeners greet every connection — the policy
@@ -332,6 +365,26 @@ in
         except Exception:
             out = ""  # parked (or reset): no data within the timeout
         assert ("POLICY_O" in out) == allowed, (port, out)
+
+    def egress_vm(vm, port, allowed):
+        # `egress`, from inside another guest.
+        cmd = f'timeout 6 bash -c "exec 3<>/dev/tcp/{T}/{port}; head -c 8 <&3"'
+        try:
+            out = guest_vm(vm, cmd)
+        except Exception:
+            out = ""
+        assert ("POLICY_O" in out) == allowed, (vm, port, out)
+
+    def start_vm(vm):
+        machine.succeed(f"sb start {vm} --net >/tmp/start-{vm}.log 2>&1")
+        machine.wait_until_succeeds(f"sb ssh {vm} -- true", timeout=900)
+
+    def stop_vm(vm):
+        machine.succeed(f"sb stop {vm}")
+        machine.wait_until_succeeds(
+            f"flock -n /home/alice/.local/share/minnixsoda/{vm}/data.img.lock true",
+            timeout=300,
+        )
 
     def meta_field(field):
         out = machine.succeed(f"sed -n 's/^{field} = //p' {VMDIR}/meta.toml")
@@ -548,7 +601,7 @@ in
         assert "ex" in shown and "5000" in shown, shown
         out = machine.fail("sb gateway disable --vm gwd 2>&1")
         assert "is declared in the host config" in out, out
-        assert "minnixsoda.vms.gwd.policy" in out, out
+        assert "minnixsoda.vms.gwd.gateway" in out, out
         out = machine.fail("sb model add nope example/nope --vm gwd 2>&1")
         assert "is declared in the host config" in out, out
         out = machine.fail("sb quota unlimited ex --vm gwd 2>&1")
@@ -558,6 +611,102 @@ in
             "flock -n /home/alice/.local/share/minnixsoda/gwd/data.img.lock true",
             timeout=300,
         )
+
+    with subtest("a declared VM with overlays merges runtime rules over the base"):
+        # ov allows runtime overlays (ADR-0022's base ∪ overlay): the base
+        # allows the probe target on 8099 only, and the runtime verb below
+        # adds 8098 — the same port agent blocklists, here merely unruled —
+        # landing in the data-dir overlay and going live without a restart.
+        OVDIR = f"{D}/ov"
+        machine.succeed("test -f /etc/minnixsoda/vms/ov/definition.toml")
+        definition = machine.succeed("cat /etc/minnixsoda/vms/ov/definition.toml")
+        assert "allowRuntimeOverlays = true" in definition, definition
+        start_vm("ov")
+        machine.succeed(f"test ! -e {OVDIR}/policy.toml")
+        egress_vm("ov", 8099, True)
+        egress_vm("ov", 8098, False)
+        out = machine.succeed("sb policy allow ip 10.0.2.99 --ports 8098 --vm ov")
+        assert "allow ip 10.0.2.99 ports 8098" in out, out
+        # The overlay is data-dir state, seeded with the overlay header —
+        # and it went live without a restart.
+        overlay = machine.succeed(f"cat {OVDIR}/policy.toml")
+        assert overlay.startswith("# minnixsoda runtime policy overlay"), overlay
+        egress_vm("ov", 8098, True)
+        egress_vm("ov", 8099, True)
+        # `policy show` makes the split obvious: the read-only base, then
+        # the runtime overlay on top of it, with the composed version live.
+        shown = machine.succeed("sb policy show --vm ov")
+        assert "read-only base" in shown, shown
+        assert "runtime overlay" in shown, shown
+        assert "# live: running, policy v" in shown, shown
+
+        # The base owns the settings (ADR-0022): the gateway/model/quota-mode
+        # verbs stay refused even with overlays on — an overlay may only
+        # add rules — while the one state-writing verb still works.
+        out = machine.fail("sb gateway enable --vm ov 2>&1")
+        assert "minnixsoda.vms.ov.gateway" in out, out
+        out = machine.fail("sb model add nope example/nope --vm ov 2>&1")
+        assert "minnixsoda.vms.ov.gateway" in out, out
+        out = machine.fail("sb quota unlimited nope --vm ov 2>&1")
+        assert "minnixsoda.vms.ov.gateway" in out, out
+        # A hand-written [gateway] in the overlay is refused at the merge,
+        # never silently ignored: push fails loudly naming it, and the
+        # running VM keeps its policy.
+        machine.succeed(
+            f"runuser -u alice -- sh -c 'printf \"\\n[gateway]\\nenabled = true\\n\" >> {OVDIR}/policy.toml'"
+        )
+        out = machine.fail("sb policy push --vm ov 2>&1")
+        assert "gateway" in out, out
+        machine.succeed(
+            f"runuser -u alice -- sed -i '/^\\[gateway\\]$/,$d' {OVDIR}/policy.toml"
+        )
+        machine.succeed("sb policy push --vm ov")
+
+        # The stance is sealed at start (ADR-0022): flipping
+        # allowRuntimeOverlays in the host config — activating the
+        # overlays-off generation here — changes nothing for the running
+        # VM: the edit still lands (the supervisor's snapshot governs),
+        # and only a stop/start picks the flip up.
+        machine.succeed(
+            "test -x /run/current-system/specialisation/overlays-off/bin/switch-to-configuration"
+        )
+        # Activating a generation repoints /run/current-system at it, so
+        # keep the base system's path for the switch back below.
+        base_system = machine.succeed("readlink -f /run/current-system").strip()
+        machine.succeed(
+            "/run/current-system/specialisation/overlays-off/bin/switch-to-configuration test 2>&1"
+        )
+        definition = machine.succeed("cat /etc/minnixsoda/vms/ov/definition.toml")
+        assert "allowRuntimeOverlays = false" in definition, definition
+        out = machine.succeed("sb policy allow ip 10.0.2.99 --ports 8098 --vm ov")
+        assert "no change" in out, out
+        egress_vm("ov", 8098, True)
+        stop_vm("ov")
+        # After the stop/start the definition governs: edits are refused
+        # with a pointer at the option, push composes the base alone, and
+        # the overlay sits in the data dir unread.
+        start_vm("ov")
+        out = machine.fail("sb policy allow ip 10.0.2.99 --ports 8097 --vm ov 2>&1")
+        assert "allowRuntimeOverlays = true" in out, out
+        assert "stop/start" in out, out
+        out = machine.succeed("sb policy push --vm ov")
+        assert "comes from the host config" in out, out
+        assert "exists but is not consulted" in out, out
+        egress_vm("ov", 8098, False)
+        egress_vm("ov", 8099, True)
+
+        # Reactivating the base generation and restarting picks the
+        # overlays back up: the data-dir overlay survived and applies
+        # again.
+        machine.succeed(f"{base_system}/bin/switch-to-configuration test 2>&1")
+        definition = machine.succeed("cat /etc/minnixsoda/vms/ov/definition.toml")
+        assert "allowRuntimeOverlays = true" in definition, definition
+        stop_vm("ov")
+        start_vm("ov")
+        out = machine.succeed("sb policy allow ip 10.0.2.99 --ports 8098 --vm ov")
+        assert "no change" in out, out
+        egress_vm("ov", 8098, True)
+        stop_vm("ov")
 
     with subtest("a host-config change applies at the next start, state survives"):
         # `nixos-rebuild switch` to the resized generation: activating it is

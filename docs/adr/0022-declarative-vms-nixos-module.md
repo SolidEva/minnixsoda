@@ -60,6 +60,19 @@
   state whoever started it. Definitions rendered by older generations keep
   loading — the stale `user` key is ignored. The deferred `autoStart` unit
   loses the VM-level user it was to read; it needs its own option (below).
+- **Implemented (2026-12-23):** the runtime overlay —
+  `minnixsoda.vms.<name>.policy.allowRuntimeOverlays` (default `false`)
+  renders `allowRuntimeOverlays` into `definition.toml`; for a VM that
+  sets it, the data-dir `policy.toml` becomes an additive overlay and the
+  effective policy is base ∪ overlay — the deferred target below, landed
+  opt-in. The stance is **sealed at start**: the supervisor snapshots it
+  into the launch plan and answers it over the control socket, so the
+  runtime verbs gate and compose on the snapshot and a flipped option
+  reaches a running VM only via a stop/start. The base owns `[gateway]`
+  and `[limits]`; the gateway/model/quota-mode verbs stay refused for
+  declared VMs (providers resolve host-side only). The nested-KVM e2e
+  proves the tier end to end: a live overlay grant, the refused
+  hand-written `[gateway]`, and the stop/start-only stance change.
 - **Date:** 2026-12-12
 - **Deciders:** Project team
 - **Supersedes / Superseded by:** — (amends [ADR-0010](0010-packaging-and-rootless.md) and
@@ -147,6 +160,7 @@ inputs.minnixsoda.url = "github:mguentner/minnixsoda";
 
       # base policy (ADR-0006/0021) — the same [[rules]] vocabulary
       policy = {
+        allowRuntimeOverlays = true;    # runtime edits land in an additive data-dir overlay (see below)
         rules = [
           { kind = "domain"; name = "api.anthropic.com"; scope = "exact"; ports = "443"; proto = "tcp"; }
           { kind = "service"; name = "inference"; }     # gateway access rule (gateway.enable renders it too)
@@ -195,7 +209,7 @@ inputs.minnixsoda.url = "github:mguentner/minnixsoda";
 $XDG_DATA_HOME/minnixsoda/<vm>/           (unchanged: user-owned, mutable)
   data.img / home.img                  # disks (ADR-0008/0014)
   meta.toml                            # runtime record: ssh_port, created, definition pointer
-  policy.toml                          # the runtime overlay (seeded at first start)
+  policy.toml                          # the runtime overlay, for a VM that allows one (seeded at first edit)
   quota.jsonl, events.log, …           # state; the module never touches these
 ```
 
@@ -222,7 +236,11 @@ $XDG_DATA_HOME/minnixsoda/<vm>/           (unchanged: user-owned, mutable)
   guest and base policy come from the definition from then on. *Amended
   2026-12-19:* the old `policy.toml` is left in place but **not consulted**
   (the first start and `policy show` say so); making it the overlay is
-  deferred with the base ∪ overlay merge below.
+  deferred with the base ∪ overlay merge below. *Amended 2026-12-23:* with
+  `allowRuntimeOverlays = true` the old file is the overlay after all —
+  its rules apply again over the base, and a `[gateway]`/`[limits]` the
+  base does not declare is the loud compose error below, never a silent
+  override.
 - `rm` on a declared VM deletes the data dir only and says the definition
   remains; the VM re-materializes on next `start`. Removing it for good means
   removing it from the host config.
@@ -235,9 +253,11 @@ $XDG_DATA_HOME/minnixsoda/<vm>/           (unchanged: user-owned, mutable)
 
 ### Policy: base ∪ overlay
 
-*Amended 2026-12-19.* What ships now is the **base only**: the definition's
-`policy.toml` is the whole policy of a declared VM, the base ∪ overlay
-merge below is the deferred target. Concretely, until it lands:
+*Amended 2026-12-23.* The merge below has landed, **opt-in per VM**:
+`minnixsoda.vms.<name>.policy.allowRuntimeOverlays` (default `false`)
+renders `allowRuntimeOverlays` into the definition, and only a VM that
+sets it true composes an overlay. For every other declared VM the
+2026-12-19 state stands — the base is the whole policy:
 
 - The base renders for every declared VM — an unset `policy` is a declared
   deny-by-default — validated at rebuild with the same parsers the proxy
@@ -261,21 +281,51 @@ merge below is the deferred target. Concretely, until it lands:
   would kill running agents, so it is never done for you.
 - User VMs are unchanged: their data-dir `policy.toml` is the whole policy.
 
-*Deferred target:* the data dir holds the **overlay** — the same TOML
-format, written by the same comment-preserving `PolicyFile` editor
-(ADR-0015), seeded with a header that says the base comes from the host
-config. Effective policy = base ∪ overlay, merged with the profile-merge
-semantics (ADR-0015): duplicates skipped, provenance kept (`# from host
-config` / `# runtime`). Enforcement stays untouched — deny-by-default,
-live `PolicySet` swaps (ADR-0006). **The base owns settings; the overlay
-may only grant:** `[gateway] enabled` and the VM-wide quota mode come from
-the base — `soda gateway enable` on a VM whose base leaves the gateway off
-is refused, pointing at the host config — while everything additive
-(`[[rules]]`, `[[blocklist]]`, `[[models]]` aliases, per-alias
-`quota = "unlimited"`) works at runtime exactly as today, landing in the
-overlay; `soda policy profile add` merges into the overlay too. Quota grants
-stay in the ledger (ADR-0020): balances are state, not policy, so the
-module never touches them.
+For a VM that allows overlays:
+
+- The overlay is the data-dir `policy.toml` the runtime verbs already
+  write — seeded, on first edit, with a header that says what it is — and
+  the effective policy is base ∪ overlay with the profile-merge
+  semantics (ADR-0015): rules, blocklist entries and model aliases merge,
+  duplicates skipped, the base winning an alias it declares. **The base
+  owns the settings**: `[gateway]` and `[limits]` come from it alone, and
+  an overlay that disagrees with either is a loud error at compose — a
+  refused verb before any write, a failed load at `start` — never a
+  silent override. The composed `version` is derived from the composed
+  content (the base's own recipe), so `policy show` sees a running VM
+  lag its source whichever side changed; it prints the base and the
+  overlay as the split they are.
+- **The stance is sealed at `start`:** the supervisor snapshots the
+  definition's answer into the launch plan and reports it over the
+  control socket (`status` carries `policy_mode`), and the runtime verbs
+  gate *and compose* on that snapshot — so a flipped option reaches a
+  running VM only through the `soda stop`/`soda start` that picks it up,
+  the same never-touch-a-running-VM rule a shape change follows. `policy
+  push` composes per the snapshot too.
+- Through the overlay work `policy allow/revoke/block/unblock`, `policy
+  edit`, `policy profile add` and the TUI's approvals (ADR-0021). The
+  gateway/model/quota-mode verbs stay refused for every declared VM —
+  the alias table's providers resolve from the host config only, and a
+  base alias cannot be re-pointed in a read-only base — though overlay
+  `[[models]]` (a profile may write them) merge additively like any
+  other grant. `quota grant` keeps working (the ledger is state, not
+  policy, ADR-0020).
+
+*The deferred target, as it was written before it landed:* the data dir holds
+the **overlay** — the same TOML format, written by the same comment-preserving
+`PolicyFile` editor (ADR-0015), seeded with a header that says the base
+comes from the host config. Effective policy = base ∪ overlay, merged with
+the profile-merge semantics (ADR-0015): duplicates skipped, provenance kept
+(`# from host config` / `# runtime`). Enforcement stays untouched —
+deny-by-default, live `PolicySet` swaps (ADR-0006). **The base owns
+settings; the overlay may only grant:** `[gateway] enabled` and the VM-wide
+quota mode come from the base — `soda gateway enable` on a VM whose base
+leaves the gateway off is refused, pointing at the host config — while
+everything additive (`[[rules]]`, `[[blocklist]]`, `[[models]]` aliases,
+per-alias `quota = "unlimited"`) works at runtime exactly as today, landing
+in the overlay; `soda policy profile add` merges into the overlay too.
+Quota grants stay in the ledger (ADR-0020): balances are state, not
+policy, so the module never touches them.
 
 ### Providers
 
@@ -287,7 +337,12 @@ module never touches them.
 - Lookup for a declared VM: the definitions root **only**, for now — the
   user-dir fallback is deliberately deferred until base ∪ overlay policy
   lands, so the host config is the whole source of truth for a declared
-  VM's providers (a user-only name is missing for it). User VMs keep using
+  VM's providers (a user-only name is missing for it). *Amended
+  2026-12-23:* the overlay has landed without the fallback — a
+  runtime-added alias would name a provider a declared VM cannot resolve,
+  which is half of why the gateway/model verbs stay refused (the other
+  half: a base alias cannot be re-pointed in a read-only base). User VMs
+  keep using
   only their own dir (unchanged). Host-level commands (`soda provider
   ls|show|test`) apply the one precedence rule everywhere else: **the host
   definition wins, user files fill the gaps, state stays separate.**
@@ -337,7 +392,10 @@ restart, and `autoStart` boots the unit as the unprivileged user.
     the same files and the same supervisor; non-NixOS hosts are unaffected
     (ADR-0010's host-agnostic stance stands).
   - Declared and user VMs coexist, and every runtime workflow (allow, TUI,
-    profiles, quotas) keeps working through the overlay.
+    profiles, quotas) keeps working through the overlay. *Amended
+    2026-12-23:* through the opt-in `allowRuntimeOverlays` overlay, and
+    for quotas as grants — the gateway/model/quota-mode verbs stay
+    refused (see the policy section).
   - The base policy is auditable next to the rest of the host and cannot be
     edited from inside a running session.
 - **Negative / costs:**

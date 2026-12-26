@@ -161,10 +161,12 @@ this is the recommended way to configure minnixsoda VMs.
         };
 
         # network egress policy rules
-        # NOTE: right now rules *cannot* be modified or extended at vm runtime
-        # allowing/disallowing a domain requires a host rebuild, followed by
-        # a vm stop/start (or soda policy push)
         policy = {
+          # NOTE: rules *cannot* be modified or extended at vm runtime unless
+          # allowRuntimeOverlays = true (see "Runtime policy overlays");
+          # without it, allowing/disallowing a domain requires a host rebuild,
+          # followed by a vm stop/start (or soda policy push)
+          # allowRuntimeOverlays = true
           rules = [
             {
               kind = "domain";
@@ -272,6 +274,24 @@ curl http://inference.minnixsoda.internal/v1/chat/completions \
 You now have a functional minnixsoda vm!
 
 ## Additional Usage
+
+### Runtime policy overlays
+
+A vm declared in the host config has its egress policy from
+`minnixsoda.vms.<name>.policy`.
+
+With
+```nix
+policy.allowRuntimeOverlays = true;
+```
+
+`soda tui <vm>` (or the `soda policy` subcommands) can be used
+to add new rules to the vms egress policy by adding to an overlay in the users data dir
+(`~/.local/share/minnixsoda/<vm>/policy.toml`). The effective policy
+is the union of the base & overlay. The overlay cannot remove rules in the base policy.
+`soda policy show` prints the base and the overlay.
+
+Changing this setting requires a vm restart.
 
 ### Pi model config
 

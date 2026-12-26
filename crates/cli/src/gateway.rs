@@ -165,6 +165,23 @@ pub fn warn_missing_providers(vm: &str, policy: &VmPolicy) {
     }
 }
 
+/// The refusal the gateway/model/quota-mode verbs share for a VM declared
+/// in the host config (ADR-0022): the gateway settings and the alias table
+/// come from `minnixsoda.vms.<vm>.gateway` — the base owns them, and a
+/// runtime overlay covers egress rules only, so no runtime verb may change
+/// them. `quota grant` still works: the ledger is state, not policy.
+pub(crate) fn refuse_declared_gateway_edit(vm: &str) -> anyhow::Result<()> {
+    if crate::is_declared(vm)? {
+        anyhow::bail!(
+            "VM '{vm}' is declared in the host config — its gateway settings and model \
+             aliases come from minnixsoda.vms.{vm}.gateway and cannot be changed at \
+             runtime (a runtime overlay covers egress rules only); `soda quota grant` \
+             still works, being state rather than policy"
+        );
+    }
+    Ok(())
+}
+
 /// `soda gateway enable|disable`.
 pub fn gateway(action: GatewayAction) -> anyhow::Result<()> {
     let (enable, vm) = match action {
@@ -172,6 +189,7 @@ pub fn gateway(action: GatewayAction) -> anyhow::Result<()> {
         GatewayAction::Disable { vm } => (false, vm),
     };
     let vm = resolve_vm(vm)?;
+    refuse_declared_gateway_edit(&vm)?;
     apply_edit(&vm, |file| {
         if !file
             .set_gateway_enabled(enable)
@@ -360,6 +378,7 @@ pub fn model(action: ModelAction) -> anyhow::Result<()> {
             vm,
         } => {
             let vm = resolve_vm(vm)?;
+            refuse_declared_gateway_edit(&vm)?;
             let (provider_name, upstream) = target.split_once('/').ok_or_else(|| {
                 anyhow::anyhow!("target must be <provider>/<model>, e.g. local/llama3.2")
             })?;
@@ -386,6 +405,7 @@ pub fn model(action: ModelAction) -> anyhow::Result<()> {
         }
         ModelAction::Rm { alias, vm } => {
             let vm = resolve_vm(vm)?;
+            refuse_declared_gateway_edit(&vm)?;
             apply_edit(&vm, |file| {
                 if !file.remove_model(&alias).map_err(|e| anyhow::anyhow!(e))? {
                     anyhow::bail!("'{vm}' has no model alias '{alias}'");
@@ -414,6 +434,7 @@ pub fn quota(action: QuotaAction) -> anyhow::Result<()> {
 }
 
 fn set_mode(vm: &str, alias: Option<String>, mode: QuotaMode) -> anyhow::Result<()> {
+    refuse_declared_gateway_edit(vm)?;
     let what = match &alias {
         Some(a) => format!("'{a}'"),
         None => format!("all aliases on '{vm}'"),

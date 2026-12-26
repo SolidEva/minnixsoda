@@ -4,6 +4,66 @@ use serde::{Deserialize, Serialize};
 
 use crate::paths;
 
+/// How a VM's effective policy composes, and whether the runtime editing
+/// verbs apply to it (ADR-0022): a **user** VM's whole policy is its
+/// data-dir `policy.toml`; a **declared** VM's is its base alone, or base
+/// ∪ runtime overlay when the definition allows one. The supervisor
+/// snapshots the mode at start and answers it over the control socket, so
+/// for a running VM it is the start-time answer — the only way to change
+/// it is a stop/start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PolicyMode {
+    /// A user VM: the data-dir `policy.toml` is the whole policy, runtime
+    /// editable as before.
+    User,
+    /// A declared VM that does not allow runtime overlays: the base is
+    /// the whole policy, the data-dir file is not consulted, and the
+    /// runtime editing verbs are refused with a pointer at the host
+    /// config.
+    Base,
+    /// A declared VM that allows runtime overlays: effective policy is
+    /// base ∪ overlay, and the runtime editing verbs land in the overlay.
+    Overlay,
+}
+
+/// The mode `vm`'s policy composes with right now, from the files on disk
+/// (ADR-0022): a user VM's own file; a declared VM's base, plus the
+/// data-dir overlay when its definition allows one. A *running* VM is
+/// governed by its supervisor's start-time snapshot of this instead —
+/// this is the answer a stopped VM boots with next.
+pub fn policy_mode(vm: &str) -> std::io::Result<PolicyMode> {
+    match crate::definition::VmDefinition::declared(vm) {
+        Ok(None) => Ok(PolicyMode::User),
+        Ok(Some(def)) => Ok(if def.allow_runtime_overlays {
+            PolicyMode::Overlay
+        } else {
+            PolicyMode::Base
+        }),
+        Err(e) => Err(e),
+    }
+}
+
+/// The `version` of a composed (base ∪ overlay) policy: 28 bits of a
+/// content hash. Same idea as the content-derived `version` the NixOS
+/// module renders into a base (`policyVersion`), but a different recipe —
+/// the two never meet, because an empty overlay leaves the base's own
+/// version untouched. The supervisor does not order versions; what needs
+/// identifying is content, so a change on either side of the merge moves
+/// the number (`policy show`, the TUI) and equal content composes equal
+/// versions, whatever the overlay's own counter says.
+fn composed_version(policy: &VmPolicy) -> u32 {
+    use std::hash::{Hash, Hasher};
+    let mut p = policy.clone();
+    p.version = 0;
+    // Serialization of these plain data types is deterministic; the Debug
+    // rendering is the (never taken in practice) fallback input.
+    let text = toml::to_string(&p).unwrap_or_else(|_| format!("{p:?}"));
+    let mut h = std::hash::DefaultHasher::new();
+    text.hash(&mut h);
+    (h.finish() & 0x0fff_ffff) as u32
+}
+
 /// A VM's declarative, deny-by-default egress policy.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct VmPolicy {
@@ -245,7 +305,7 @@ pub fn normalize_name(name: &str) -> String {
 }
 
 /// Anti-abuse bounds on the DNS-derived ephemeral egress set (ADR-0005).
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Limits {
     /// Cap on the number of live ephemeral entries.
     pub max_ephemeral_entries: u32,
@@ -298,18 +358,29 @@ impl Default for Limits {
 }
 
 impl VmPolicy {
-    /// The policy `vm` runs and enforces with (ADR-0022): for a VM declared
-    /// in the host config, the definition's `policy.toml`
-    /// ([`VmDefinition::policy_path`]) is the **whole** policy — for now the
-    /// data-dir file is not consulted at all, and the runtime editing verbs
-    /// are refused with a pointer at the host config — while a user VM's own
-    /// data-dir file remains its whole policy, as before. A broken definition
-    /// or base is a loud error, never a silent deny-by-default.
+    /// The policy `vm` runs and enforces with (ADR-0022): for a user VM,
+    /// its own data-dir `policy.toml` is the whole policy, as before; for a
+    /// VM declared in the host config, the definition's `policy.toml`
+    /// ([`VmDefinition::policy_path`]) is the **base** — plus, when the
+    /// definition allows runtime overlays, the data-dir file as an
+    /// additive overlay, effective policy = base ∪ overlay
+    /// ([`VmPolicy::with_overlay`]); without overlays the data-dir file
+    /// is not consulted at all and the runtime editing verbs are refused
+    /// with a pointer at the host config. A broken definition, base or
+    /// overlay is a loud error, never a silent deny-by-default.
     pub fn load(vm: &str) -> std::io::Result<VmPolicy> {
-        match crate::definition::VmDefinition::declared(vm) {
-            Ok(Some(_)) => Self::load_base(vm),
-            Ok(None) => Self::load_user(vm),
-            Err(e) => Err(e),
+        Self::load_with(vm, policy_mode(vm)?)
+    }
+
+    /// [`VmPolicy::load`] under an explicit [`PolicyMode`] — the mode a
+    /// *running* VM snapshots at start and answers over its control socket,
+    /// so a definition flipped by a host rebuild does not change what a
+    /// running VM composes: that takes a stop/start.
+    pub fn load_with(vm: &str, mode: PolicyMode) -> std::io::Result<VmPolicy> {
+        match mode {
+            PolicyMode::User => Self::load_user(vm),
+            PolicyMode::Base => Self::load_base(vm),
+            PolicyMode::Overlay => Self::load_overlaid(vm),
         }
     }
 
@@ -331,7 +402,7 @@ impl VmPolicy {
     /// declared deny-by-default), so a missing one means the definitions
     /// root did not come from the current module — a broken render, not an
     /// empty policy.
-    fn load_base(vm: &str) -> std::io::Result<VmPolicy> {
+    pub fn load_base(vm: &str) -> std::io::Result<VmPolicy> {
         let path = crate::definition::VmDefinition::policy_path(vm);
         let text = std::fs::read_to_string(&path).map_err(|e| match e.kind() {
             std::io::ErrorKind::NotFound => std::io::Error::new(
@@ -350,6 +421,101 @@ impl VmPolicy {
                 format!("{}: {e}", path.display()),
             )
         })
+    }
+
+    /// A declared VM's base ∪ its runtime overlay (ADR-0022): the overlay is
+    /// the data-dir `policy.toml` the runtime verbs write. A missing one
+    /// leaves the base untouched (version included); a broken one is a loud
+    /// error naming the file, like a broken base — never a silent fall back
+    /// to the base alone.
+    fn load_overlaid(vm: &str) -> std::io::Result<VmPolicy> {
+        let base = Self::load_base(vm)?;
+        let path = PolicyFile::path(vm);
+        let text = match std::fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(base),
+            Err(e) => return Err(e),
+        };
+        let overlay: VmPolicy = toml::from_str(&text).map_err(|e| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!("{}: {e}", path.display()),
+            )
+        })?;
+        if overlay.is_empty() {
+            return Ok(base);
+        }
+        base.with_overlay(&overlay).map_err(|e| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!("{}: {e}", path.display()),
+            )
+        })
+    }
+
+    /// Whether the policy holds nothing but its bookkeeping `version`: no
+    /// rules, blocklist, models or gateway, and the default limits. An empty
+    /// overlay is a no-op — the base is the effective policy as it stands.
+    pub fn is_empty(&self) -> bool {
+        self.rules.is_empty()
+            && self.blocklist.is_empty()
+            && self.models.is_empty()
+            && self.gateway.is_none()
+            && self.limits == Limits::default()
+    }
+
+    /// Merge `overlay` additively over `self` — the effective policy of a
+    /// declared VM that allows runtime overlays (ADR-0022), with the
+    /// profile-merge semantics (ADR-0015): rules, blocklist entries and model
+    /// aliases the overlay adds on top of the base's, duplicates skipped, the
+    /// base winning an alias it already declares. **The base owns the
+    /// settings**: `[gateway]` and `[limits]` come from it alone, and an
+    /// overlay that disagrees with either is an error — never a silent
+    /// override, and never a runtime switch for what only the host config
+    /// may set. The merged `version` is derived from the merged content
+    /// ([`composed_version`]), so a change on either side moves it.
+    pub fn with_overlay(self, overlay: &VmPolicy) -> Result<VmPolicy, String> {
+        if let Some(g) = &overlay.gateway {
+            if Some(g) != self.gateway.as_ref() {
+                return Err(format!(
+                    "the overlay sets [gateway] (enabled: {}, quota: {:?}), but the \
+                     gateway comes from the host config for a declared VM — remove the \
+                     table or declare it in minnixsoda.vms.<vm>.gateway",
+                    g.enabled, g.quota
+                ));
+            }
+        }
+        if overlay.limits != self.limits {
+            return Err(
+                "the overlay sets [limits], but the limits come from the host config \
+                 for a declared VM — remove the table"
+                    .to_string(),
+            );
+        }
+        let mut merged = self;
+        let rules: Vec<_> = overlay
+            .rules
+            .iter()
+            .filter(|r| !merged.rules.contains(r))
+            .cloned()
+            .collect();
+        merged.rules.extend(rules);
+        let blocklist: Vec<_> = overlay
+            .blocklist
+            .iter()
+            .filter(|e| !merged.blocklist.contains(e))
+            .cloned()
+            .collect();
+        merged.blocklist.extend(blocklist);
+        let models: Vec<_> = overlay
+            .models
+            .iter()
+            .filter(|m| !merged.models.iter().any(|b| b.alias == m.alias))
+            .cloned()
+            .collect();
+        merged.models.extend(models);
+        merged.version = composed_version(&merged);
+        Ok(merged)
     }
 
     /// Add a static IP/CIDR allow rule. `cidr` and `ports` are
@@ -582,6 +748,15 @@ pub const POLICY_HEADER: &str =
     "# minnixsoda egress policy (deny-by-default). Edit via `soda policy allow/revoke/block/unblock/edit`.\n\
      # `version` is managed automatically — it bumps on every change.\n";
 
+/// Header written into a declared VM's freshly-seeded runtime overlay
+/// (ADR-0022): the file is an additive layer over the read-only base, not a
+/// whole policy.
+pub const OVERLAY_HEADER: &str =
+    "# minnixsoda runtime policy overlay for a VM declared in the host config.\n\
+     # Rules here are merged additively over the read-only base rendered from\n\
+     # minnixsoda.vms.<name>.policy; the base owns the gateway and limits settings.\n\
+     # `version` is managed automatically — it bumps on every change.\n";
+
 /// How long [`PolicyFile::lock`] waits for another writer. Writers hold the lock
 /// for a load, a save and a round trip to the supervisor, so anything longer
 /// means one is stuck, and the TUI can't redraw while it waits.
@@ -671,6 +846,13 @@ impl PolicyFile {
         PolicyFile::parse(&format!("{POLICY_HEADER}version = 0\n")).expect("static policy parses")
     }
 
+    /// A new, empty runtime overlay at `version = 0` (ADR-0022) — the file a
+    /// declared VM that allows runtime overlays edits, seeded with a header
+    /// that says what it is: an additive layer, not a whole policy.
+    pub fn new_overlay() -> PolicyFile {
+        PolicyFile::parse(&format!("{OVERLAY_HEADER}version = 0\n")).expect("static overlay parses")
+    }
+
     /// `<data-dir>/<vm>/policy.toml`.
     pub fn path(vm: &str) -> std::path::PathBuf {
         paths::data_dir(vm).join("policy.toml")
@@ -683,6 +865,19 @@ impl PolicyFile {
             Ok(text) => PolicyFile::parse(&text)
                 .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e)),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(PolicyFile::new()),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Load `vm`'s runtime overlay (ADR-0022): the data-dir `policy.toml`,
+    /// or a fresh empty overlay — header included, written on first save —
+    /// when the file does not exist yet, so the first runtime edit of a
+    /// declared VM creates the file as what it is.
+    pub fn load_overlay(vm: &str) -> std::io::Result<PolicyFile> {
+        match std::fs::read_to_string(Self::path(vm)) {
+            Ok(text) => PolicyFile::parse(&text)
+                .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(PolicyFile::new_overlay()),
             Err(e) => Err(e),
         }
     }
@@ -1603,6 +1798,11 @@ initial_quota = 1000
     /// A valid `definition.toml` for `agent` under the fixture's defs root.
     const AGENT_DEFINITION: &str = "\
 name = \"agent\"\nuser = \"alice\"\ncpus = 1\nmem = \"2048M\"\ndisk = \"8G\"\npersist = \"full\"\n";
+    /// The same definition, but allowing runtime overlays (ADR-0022):
+    /// `allowRuntimeOverlays` is what flips the data-dir file from dead
+    /// weight to additive overlay.
+    const OVERLAY_DEFINITION: &str = "\
+name = \"agent\"\ncpus = 1\nmem = \"2048M\"\ndisk = \"8G\"\npersist = \"full\"\nallowRuntimeOverlays = true\n";
     /// The rendered base: one narrow rule.
     const BASE_POLICY: &str = "version = 7\n[[rules]]\nkind = \"ip\"\ncidr = \"10.0.2.99\"\n";
     /// The data-dir poison: allows everything — if the loader consulted it,
@@ -1664,6 +1864,135 @@ name = \"agent\"\nuser = \"alice\"\ncpus = 1\nmem = \"2048M\"\ndisk = \"8G\"\npe
         assert_eq!(p.version, 0);
         assert!(p.rules.is_empty());
         let _ = crate::paths::remove_dir_quiet(&base);
+    }
+
+    /// The overlay tier (ADR-0022): with `allowRuntimeOverlays = true`, the
+    /// data-dir file stops being poison and becomes an additive overlay —
+    /// rules merge over the base, duplicates skip, and an empty or missing
+    /// overlay leaves the base exactly as it stands.
+    #[test]
+    fn a_declared_vm_with_overlays_merges_base_and_overlay() {
+        let _guard = crate::paths::ENV_LOCK.lock().unwrap();
+        let base = load_fixture("overlaid");
+        let _data = crate::paths::DataHomeGuard::set(&base.join("data"));
+        let _sys = crate::paths::SystemDirGuard::set(&base.join("defs"));
+        std::fs::write(
+            base.join("defs/vms/agent/definition.toml"),
+            OVERLAY_DEFINITION,
+        )
+        .unwrap();
+        std::fs::write(base.join("defs/vms/agent/policy.toml"), BASE_POLICY).unwrap();
+
+        // No overlay file yet: the base is the effective policy, untouched.
+        let p = VmPolicy::load("agent").unwrap();
+        assert_eq!(p.version, 7);
+        assert_eq!(p.rules.len(), 1);
+        // An empty overlay (a seeded file, nothing added yet) is a no-op too.
+        PolicyFile::new_overlay().save("agent").unwrap();
+        let p = VmPolicy::load("agent").unwrap();
+        assert_eq!(p.version, 7);
+        assert_eq!(p.rules.len(), 1);
+
+        // A real overlay: one new rule, one duplicate of the base's — the
+        // duplicate skips, the new rule lands on top, and the composed
+        // version moves off the base's.
+        let mut overlay = PolicyFile::new_overlay();
+        overlay.add_ip("10.0.2.99", None).unwrap(); // already in the base: dedup
+        overlay.add_ip("192.0.2.10", None).unwrap();
+        overlay.set_version(1);
+        overlay.save("agent").unwrap();
+        let p = VmPolicy::load("agent").unwrap();
+        assert_eq!(p.version, composed_version(&p));
+        assert_ne!(p.version, 7);
+        assert_eq!(p.rules.len(), 2);
+        assert!(p.rules.iter().any(|r| r.target() == "192.0.2.10"));
+        // The overlay's own counter is bookkeeping, not the effective
+        // version: the same content composes the same version.
+        let again = VmPolicy::load("agent").unwrap();
+        assert_eq!(again.version, p.version);
+
+        // A broken overlay is a loud error naming the file, never a silent
+        // fall back to the base alone.
+        std::fs::write(
+            base.join("data/minnixsoda/agent/policy.toml"),
+            "not toml at all\n",
+        )
+        .unwrap();
+        let err = VmPolicy::load("agent").unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+        assert!(err.to_string().contains("policy.toml"), "{err}");
+        let _ = crate::paths::remove_dir_quiet(&base);
+    }
+
+    /// The base owns the settings (ADR-0022): an overlay may only add — a
+    /// `[gateway]` or `[limits]` that disagrees with the base is an error,
+    /// never a silent override, and models merge per alias with the base
+    /// winning.
+    #[test]
+    fn an_overlay_cannot_change_base_owned_settings() {
+        let base: VmPolicy = toml::from_str(
+            "version = 7\n\
+             \n[[rules]]\nkind = \"service\"\nname = \"inference\"\n\
+             \n[gateway]\nenabled = true\n\
+             \n[[models]]\nalias = \"big\"\nprovider = \"mistral\"\nmodel = \"m\"\n",
+        )
+        .unwrap();
+
+        // A rule-only overlay merges.
+        let mut o = VmPolicy::default();
+        o.add_ip("192.0.2.1", None).unwrap();
+        let merged = base.clone().with_overlay(&o).unwrap();
+        assert_eq!(merged.rules.len(), 2);
+        assert!(merged.gateway.as_ref().unwrap().enabled);
+
+        // The same gateway settings as the base's are fine (a profile may
+        // have written them)…
+        let mut same = o.clone();
+        same.gateway = base.gateway.clone();
+        assert!(base.clone().with_overlay(&same).is_ok());
+        // …but any disagreement is refused.
+        let mut off = o.clone();
+        off.gateway = Some(GatewayConfig::default());
+        let err = base.clone().with_overlay(&off).unwrap_err();
+        assert!(err.contains("gateway"), "{err}");
+        let on = VmPolicy {
+            gateway: Some(GatewayConfig {
+                enabled: true,
+                ..GatewayConfig::default()
+            }),
+            ..VmPolicy::default()
+        };
+        let err = VmPolicy::default().with_overlay(&on).unwrap_err();
+        assert!(err.contains("gateway"), "{err}");
+
+        // Limits are base-owned: defaults merge, anything else is refused.
+        let mut tight = o.clone();
+        tight.limits.max_ephemeral_entries = 1;
+        let err = base.clone().with_overlay(&tight).unwrap_err();
+        assert!(err.contains("limits"), "{err}");
+
+        // Models merge per alias, the base winning one it declares.
+        let mut more = o.clone();
+        more.models = vec![
+            ModelAlias {
+                alias: "big".into(),
+                provider: "other".into(),
+                model: "other-model".into(),
+                initial_quota: None,
+                quota: None,
+            },
+            ModelAlias {
+                alias: "small".into(),
+                provider: "mistral".into(),
+                model: "s".into(),
+                initial_quota: None,
+                quota: None,
+            },
+        ];
+        let merged = base.with_overlay(&more).unwrap();
+        assert_eq!(merged.models.len(), 2);
+        assert_eq!(merged.model("big").unwrap().provider, "mistral");
+        assert!(merged.model("small").is_some());
     }
 
     /// The byte shape the NixOS module renders (ADR-0022): the provenance

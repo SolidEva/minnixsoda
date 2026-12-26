@@ -2,6 +2,7 @@ use clap::{Args, CommandFactory, Parser, Subcommand};
 use clap_complete::engine::{ArgValueCandidates, ArgValueCompleter};
 use clap_complete::env::{Elvish, Fish, Powershell, Shells};
 use clap_complete::CompleteEnv;
+use minnixsoda_common::policy::PolicyMode;
 use minnixsoda_common::vm::Persist;
 
 mod complete;
@@ -1047,7 +1048,8 @@ fn resolve_vm(vm: Option<String>) -> anyhow::Result<String> {
 ///
 /// The persisted file is the source of truth; the live push is best-effort in the
 /// sense that a stopped VM simply picks the new policy up at next start. Validation
-/// (compiling the allowlist) happens before any write, so a bad edit changes nothing.
+/// (compiling the allowlist — and, for an overlay, the merge against the
+/// base) happens before any write, so a bad edit changes nothing.
 /// The edit goes through [`PolicyFile`], so comments in `policy.toml` survive it.
 ///
 /// [`PolicyFile`]: minnixsoda_common::policy::PolicyFile
@@ -1057,37 +1059,95 @@ fn apply_edit(
 ) -> anyhow::Result<()> {
     use minnixsoda_common::policy::PolicyFile;
 
-    // A declared VM's policy is the host config's (ADR-0022): the runtime
-    // verbs would write a data-dir file the supervisor does not read for
-    // it, so they are refused up front — before the lock, before any write.
-    refuse_declared_policy_edit(vm)?;
+    // The gate every runtime policy verb shares (ADR-0022): a declared VM
+    // that does not allow runtime overlays is refused up front — before
+    // the lock, before any write — with a pointer at the host config.
+    let mode = require_editable_policy(vm)?;
     // A VM must exist to have a policy (catches typos before we write a file).
     if !minnixsoda_common::vm::VmMeta::path(vm).is_file() {
-        anyhow::bail!("no such VM '{vm}' — run `soda create {vm}` first");
+        if mode != PolicyMode::User {
+            anyhow::bail!(
+                "VM '{vm}' is declared in the host config and has not been started \
+                 yet — its state materializes on the first `soda start {vm}`"
+            );
+        }
+        anyhow::bail!("no such VM '{vm}' — run `soda create {vm}' first");
     }
 
     let _lock = PolicyFile::lock(vm)?;
-    let mut file = PolicyFile::load(vm).map_err(|e| anyhow::anyhow!("reading policy: {e}"))?;
+    let mut file = load_editable_file(vm, mode)?;
     let Some(summary) = mutate(&mut file)? else {
         // Nothing to save, but the file isn't necessarily live (a failed push, a
         // hand edit), and repeating the command has to be able to repair that.
         println!("no change");
         let policy = file.policy().map_err(|e| anyhow::anyhow!(e))?;
+        let policy = effective_policy(vm, &policy, mode)?;
         return push_live(vm, &policy);
     };
 
-    let policy = validate_and_save(vm, &mut file)?;
+    let policy = validate_and_save(vm, &mut file, mode)?;
     println!("{summary}");
-    println!("persisted policy v{} for '{vm}'", policy.version);
+    // An overlay keeps its own file counter; the number that goes live is
+    // the composed one.
+    let what = if mode == PolicyMode::Overlay {
+        "effective"
+    } else {
+        "persisted"
+    };
+    println!("{what} policy v{} for '{vm}'", policy.version);
 
     push_live(vm, &policy)
 }
 
-/// Check that the whole policy compiles (fail-closed), then bump its version and
-/// write it. The caller holds the policy lock.
-fn validate_and_save(
+/// The file a runtime policy edit loads: the data-dir `policy.toml` for a
+/// user VM, the same path as a fresh **overlay** — header included, written
+/// on first save — for a declared VM that allows overlays (ADR-0022), so
+/// the first edit creates the file as what it is.
+pub(crate) fn load_editable_file(
+    vm: &str,
+    mode: PolicyMode,
+) -> anyhow::Result<minnixsoda_common::policy::PolicyFile> {
+    use minnixsoda_common::policy::PolicyFile;
+    match mode {
+        PolicyMode::Overlay => PolicyFile::load_overlay(vm),
+        _ => PolicyFile::load(vm),
+    }
+    .map_err(|e| anyhow::anyhow!("reading policy: {e}"))
+}
+
+/// The policy to push live for `vm` after an edit of its policy file
+/// (ADR-0022): the file's own policy for a user VM; base ∪ the file for a
+/// declared VM that allows runtime overlays — an empty overlay means the
+/// base as it stands. `PolicyMode::Base` never reaches here (the runtime
+/// verbs refuse it first).
+pub(crate) fn effective_policy(
+    vm: &str,
+    file_policy: &minnixsoda_common::policy::VmPolicy,
+    mode: PolicyMode,
+) -> anyhow::Result<minnixsoda_common::policy::VmPolicy> {
+    if mode == PolicyMode::Overlay {
+        let base = minnixsoda_common::policy::VmPolicy::load_base(vm)
+            .map_err(|e| anyhow::anyhow!("reading the base policy: {e}"))?;
+        if file_policy.is_empty() {
+            return Ok(base);
+        }
+        return base
+            .with_overlay(file_policy)
+            .map_err(|e| anyhow::anyhow!("merging the runtime overlay: {e}"));
+    }
+    Ok(file_policy.clone())
+}
+
+/// Check that the whole edited file compiles (fail-closed) — and, for an
+/// overlay, that it merges with the base — then bump its version and write
+/// it. The caller holds the policy lock. Returns the **effective** policy
+/// to push: the file's own for a user VM, base ∪ overlay for a declared
+/// one. Shared with the TUI's quick actions, so there is exactly one
+/// save-and-compose path.
+pub(crate) fn validate_and_save(
     vm: &str,
     file: &mut minnixsoda_common::policy::PolicyFile,
+    mode: PolicyMode,
 ) -> anyhow::Result<minnixsoda_common::policy::VmPolicy> {
     use minnixsoda_common::allowlist::Allowlist;
 
@@ -1099,34 +1159,81 @@ fn validate_and_save(
     policy
         .validate_models()
         .map_err(|e| anyhow::anyhow!("invalid policy after edit: {e}"))?;
+    // The merge check runs before the write: an overlay the base would
+    // refuse (a [gateway] the host config owns, say) changes nothing.
+    let effective = effective_policy(vm, &policy, mode)?;
     file.set_version(policy.version + 1);
     file.save(vm)
         .map_err(|e| anyhow::anyhow!("writing policy.toml: {e}"))?;
-    file.policy().map_err(|e| anyhow::anyhow!(e))
+    Ok(effective)
 }
 
-/// The refusal every runtime policy verb shares (ADR-0022): a VM declared
+/// The gate every runtime policy verb shares (ADR-0022): a VM declared
 /// in the host config takes its policy from `minnixsoda.vms.<name>.policy`,
-/// rendered read-only under the definitions root — for now there is no
-/// runtime-editable policy for it at all, so `allow`/`revoke`/`block`/
-/// `policy profile add`/`policy edit`, the TUI's approvals and the gateway/quota
-/// settings all stop here instead of writing a file nothing reads. The
-/// base ∪ overlay merge the ADR describes is a later commit.
-pub(crate) fn refuse_declared_policy_edit(vm: &str) -> anyhow::Result<()> {
-    use minnixsoda_common::definition::VmDefinition;
-    match VmDefinition::declared(vm) {
-        Ok(Some(_)) => anyhow::bail!(
-            "VM '{vm}' is declared in the host config — its policy comes from \
-             minnixsoda.vms.{vm}.policy; runtime policy edits are not available \
-             for declared VMs yet"
-        ),
-        Ok(None) => Ok(()),
-        // `declared` errors only when a definition exists but does not load —
-        // the same wording `Provenance::for_vm` uses, so the two never
-        // disagree.
-        Err(e) => Err(anyhow::anyhow!(
-            "the definition of '{vm}' does not load: {e}"
-        )),
+/// rendered read-only under the definitions root — unless its definition
+/// sets `allowRuntimeOverlays = true`, in which case the runtime verbs land
+/// in an additive data-dir overlay and the effective policy is base ∪
+/// overlay. This resolves the mode that governs `vm` *right now* — a
+/// running VM's **start-time snapshot** over its control socket, so a
+/// host-config flip cannot change what a running VM accepts (the only way
+/// to change it is a stop/start) — and refuses the verb for a declared VM
+/// that does not allow overlays.
+pub(crate) fn require_editable_policy(vm: &str) -> anyhow::Result<PolicyMode> {
+    let mode = current_policy_mode(vm)?;
+    if mode == PolicyMode::Base {
+        let definition = minnixsoda_common::policy::policy_mode(vm).unwrap_or(PolicyMode::Base);
+        anyhow::bail!("{}", locked_policy_edit_msg(vm, definition));
+    }
+    Ok(mode)
+}
+
+/// The mode that governs `vm` right now (ADR-0022): a running VM answers
+/// from its supervisor's start-time snapshot of the overlay stance; a
+/// stopped one from its current definition (what the next start composes).
+pub(crate) fn current_policy_mode(vm: &str) -> anyhow::Result<PolicyMode> {
+    match live_policy_mode(vm)? {
+        Some(mode) => Ok(mode),
+        None => minnixsoda_common::policy::policy_mode(vm)
+            .map_err(|e| anyhow::anyhow!("reading the definition of '{vm}': {e}")),
+    }
+}
+
+/// The mode a *running* `vm` reports over its control socket — its
+/// start-time snapshot (ADR-0022) — or `None` when it is not running.
+fn live_policy_mode(vm: &str) -> anyhow::Result<Option<PolicyMode>> {
+    use minnixsoda_common::protocol::{Request, Response};
+    use minnixsoda_supervisor::control::ControlClient;
+
+    rt()?.block_on(async {
+        let mut client = match ControlClient::connect(vm).await {
+            Ok(c) => c,
+            Err(e) if is_not_running(&e) => return Ok(None),
+            Err(e) => anyhow::bail!("connecting to '{vm}' control socket: {e}"),
+        };
+        match client.request(&Request::Status).await? {
+            Response::Status { policy_mode, .. } => Ok(Some(policy_mode)),
+            other => anyhow::bail!("unexpected response from '{vm}': {other:?}"),
+        }
+    })
+}
+
+/// The refusal message for a declared VM that does not allow runtime
+/// policy overlays (ADR-0022), worded by whether the host config already
+/// allows them: a running VM started before a flip only needs a stop/start.
+pub(crate) fn locked_policy_edit_msg(vm: &str, definition: PolicyMode) -> String {
+    if definition == PolicyMode::Overlay {
+        format!(
+            "VM '{vm}' does not allow runtime policy edits — it was started before \
+             the host config allowed them; stop/start '{vm}' to pick up \
+             minnixsoda.vms.{vm}.policy.allowRuntimeOverlays"
+        )
+    } else {
+        format!(
+            "VM '{vm}' is declared in the host config and does not allow runtime \
+             policy edits — its policy comes from minnixsoda.vms.{vm}.policy; set \
+             minnixsoda.vms.{vm}.policy.allowRuntimeOverlays = true, rebuild the host, \
+             and stop/start '{vm}'"
+        )
     }
 }
 
@@ -1436,21 +1543,44 @@ fn policy(action: PolicyAction) -> anyhow::Result<()> {
 /// version always bumps, since a hand edit leaves it alone and the live version
 /// is how `policy show` and the TUI notice a change.
 ///
-/// A declared VM has no hand-editable file: its base is the definition's
-/// read-only render, so this re-reads and re-validates it — no version bump,
-/// no save — and pushes it live. That is also how a host-config change
-/// reaches a running declared VM without a restart (ADR-0022).
+/// A declared VM has no hand-editable base: its base is the definition's
+/// read-only render, so this re-reads and re-validates it — plus the
+/// runtime overlay, when the VM allows one — and pushes the result live,
+/// no version bump, no save. That is also how a host-config change
+/// reaches a running declared VM without a restart (ADR-0022); the mode
+/// composed with is the one that governs the VM right now — a running
+/// VM's start-time snapshot, so a flipped flag changes nothing until the
+/// stop/start that picks it up.
 fn policy_push(vm: String) -> anyhow::Result<()> {
     use minnixsoda_common::policy::PolicyFile;
 
     if is_declared(&vm)? {
-        let policy = minnixsoda_common::policy::VmPolicy::load(&vm)
+        let mode = current_policy_mode(&vm)?;
+        let policy = minnixsoda_common::policy::VmPolicy::load_with(&vm, mode)
             .map_err(|e| anyhow::anyhow!("reading policy: {e}"))?;
         validate_policy(&policy)?;
-        println!(
-            "policy for '{vm}' comes from the host config (v{}) — read-only; pushing it live",
-            policy.version
-        );
+        match mode {
+            PolicyMode::Overlay => println!(
+                "policy for '{vm}' is the host base ∪ the runtime overlay (v{}) — pushing it live",
+                policy.version
+            ),
+            _ => {
+                println!(
+                    "policy for '{vm}' comes from the host config (v{}) — read-only; pushing it live",
+                    policy.version
+                );
+                // An overlay file may sit in the data dir unread (an adopted
+                // user VM's, or edits from before overlays were disallowed):
+                // say so rather than let the push read as having applied it.
+                let stale = PolicyFile::path(&vm);
+                if stale.is_file() {
+                    println!(
+                        "note: {} exists but is not consulted — this VM does not allow runtime overlays",
+                        stale.display()
+                    );
+                }
+            }
+        }
         return push_live(&vm, &policy);
     }
 
@@ -1459,7 +1589,7 @@ fn policy_push(vm: String) -> anyhow::Result<()> {
     }
     let _lock = PolicyFile::lock(&vm)?;
     let mut file = PolicyFile::load(&vm).map_err(|e| anyhow::anyhow!("reading policy: {e}"))?;
-    let policy = validate_and_save(&vm, &mut file)?;
+    let policy = validate_and_save(&vm, &mut file, PolicyMode::User)?;
     println!("persisted policy v{} for '{vm}'", policy.version);
     push_live(&vm, &policy)
 }
@@ -1488,30 +1618,67 @@ fn validate_policy(policy: &minnixsoda_common::policy::VmPolicy) -> anyhow::Resu
 
 /// Print the persisted `policy.toml` as written (comments, including profile
 /// provenance, included), plus the live version if the VM is running.
-/// Print the persisted `policy.toml` as written (comments, including profile
-/// provenance, included), plus the live version if the VM is running. A
-/// declared VM's policy is the definition's read-only render: printed with
-/// its provenance instead, plus a note when a data-dir `policy.toml` sits
-/// there unread (an adopted user VM's old file — ADR-0022, for now).
+/// A declared VM's policy is its base — the definition's read-only render —
+/// plus, when the VM allows runtime overlays, the data-dir overlay merged
+/// additively over it (ADR-0022); the split is printed as the split, and
+/// a data-dir file a locked VM does not consult is named as dead rather
+/// than let it read as the policy in force.
 fn policy_show(vm: String) -> anyhow::Result<()> {
     use minnixsoda_common::policy::PolicyFile;
     use minnixsoda_common::protocol::{Request, Response};
     use minnixsoda_supervisor::control::ControlClient;
 
-    // (the policy, its file text, the header line, what the drift report
-    // calls the on-disk side)
+    // (the effective policy, its text, the header line, what the drift
+    // report calls the on-disk side)
     let (policy, text, header, source) = if is_declared(&vm)? {
-        let path = minnixsoda_common::definition::VmDefinition::policy_path(&vm);
-        let text = std::fs::read_to_string(&path)
-            .map_err(|e| anyhow::anyhow!("reading {}: {e}", path.display()))?;
-        let policy: minnixsoda_common::policy::VmPolicy =
-            toml::from_str(&text).map_err(|e| anyhow::anyhow!("{}: {e}", path.display()))?;
-        (
-            policy,
-            text,
-            format!("# policy for '{vm}' (declared in the host config — read-only)"),
-            "definition",
-        )
+        let mode = current_policy_mode(&vm)?;
+        let base_path = minnixsoda_common::definition::VmDefinition::policy_path(&vm);
+        let base_text = std::fs::read_to_string(&base_path)
+            .map_err(|e| anyhow::anyhow!("reading {}: {e}", base_path.display()))?;
+        let policy = minnixsoda_common::policy::VmPolicy::load_with(&vm, mode)
+            .map_err(|e| anyhow::anyhow!("reading policy: {e}"))?;
+        match mode {
+            PolicyMode::Overlay => {
+                // The split must be obvious (ADR-0022): the read-only base,
+                // then the runtime overlay on top of it — only when there is
+                // one; a VM never edited has no overlay file.
+                let mut text = base_text;
+                if PolicyFile::path(&vm).is_file() {
+                    let overlay = PolicyFile::load_overlay(&vm)
+                        .map_err(|e| anyhow::anyhow!("reading overlay: {e}"))?;
+                    text.push_str("# runtime overlay (merged additively over the base)\n");
+                    text.push_str(&overlay.to_string());
+                }
+                (
+                    policy,
+                    text,
+                    format!(
+                        "# policy for '{vm}' (declared in the host config — read-only base, runtime overlay)"
+                    ),
+                    "base ∪ overlay",
+                )
+            }
+            _ => {
+                let mut text = base_text;
+                // An adopted user VM may still have its hand-built file; say
+                // that it is dead rather than let it read as the policy in
+                // force.
+                let stale = PolicyFile::path(&vm);
+                if stale.is_file() {
+                    text.push_str(&format!(
+                        "# note: {} exists but is not consulted for a declared VM that \
+                         does not allow runtime overlays (ADR-0022)\n",
+                        stale.display()
+                    ));
+                }
+                (
+                    policy,
+                    text,
+                    format!("# policy for '{vm}' (declared in the host config — read-only)"),
+                    "definition",
+                )
+            }
+        }
     } else {
         let file = PolicyFile::load(&vm).map_err(|e| anyhow::anyhow!("reading policy: {e}"))?;
         let policy = file
@@ -1527,17 +1694,6 @@ fn policy_show(vm: String) -> anyhow::Result<()> {
 
     println!("{header}");
     print!("{text}");
-    if source == "definition" {
-        // An adopted user VM may still have its hand-built file; say that it
-        // is dead rather than let it read as the policy in force.
-        let stale = PolicyFile::path(&vm);
-        if stale.is_file() {
-            println!(
-                "# note: {} exists but is not consulted for a declared VM (ADR-0022)",
-                stale.display()
-            );
-        }
-    }
 
     // If it's running, report the live version so drift is visible.
     let live = rt()?.block_on(async {
@@ -1558,23 +1714,38 @@ fn policy_show(vm: String) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Open the persisted `policy.toml` in `$EDITOR`, then validate and push live.
-/// A declared VM has no runtime-editable policy (ADR-0022): the editor would
-/// open a file nothing reads, so it is refused with the host-config pointer.
+/// Open the policy file in `$EDITOR`, then validate and push live. For a
+/// user VM that is its whole `policy.toml`; for a declared VM that allows
+/// runtime overlays it is the **overlay** (ADR-0022) — seeded with a
+/// header that says so — and what goes live is base ∪ overlay. A declared
+/// VM that does not allow overlays is refused with the host-config
+/// pointer: the editor would open a file nothing reads.
 fn policy_edit(vm: String) -> anyhow::Result<()> {
     use minnixsoda_common::allowlist::Allowlist;
     use minnixsoda_common::policy::PolicyFile;
 
-    refuse_declared_policy_edit(&vm)?;
+    let mode = require_editable_policy(&vm)?;
     if !minnixsoda_common::vm::VmMeta::path(&vm).is_file() {
+        if mode != PolicyMode::User {
+            anyhow::bail!(
+                "VM '{vm}' is declared in the host config and has not been started \
+                 yet — its state materializes on the first `soda start {vm}`"
+            );
+        }
         anyhow::bail!("no such VM '{vm}' — run `soda create {vm}` first");
     }
-    // Ensure the file exists so the editor opens something meaningful.
+    // Ensure the file exists so the editor opens something meaningful —
+    // seeded as an overlay for a declared VM.
     let path = PolicyFile::path(&vm);
     {
         let _lock = PolicyFile::lock(&vm)?;
         if !path.is_file() {
-            PolicyFile::new().save(&vm)?;
+            let seeded = if mode == PolicyMode::Overlay {
+                PolicyFile::new_overlay()
+            } else {
+                PolicyFile::new()
+            };
+            seeded.save(&vm)?;
         }
     }
     let before = std::fs::read_to_string(&path).unwrap_or_default();
@@ -1613,6 +1784,11 @@ fn policy_edit(vm: String) -> anyhow::Result<()> {
         .map_err(|e| anyhow::anyhow!("edited policy is not valid (kept at {kept}): {e}"))?;
     Allowlist::from_policy(&policy)
         .map_err(|e| anyhow::anyhow!("edited policy is invalid (kept at {kept}): {e}"))?;
+    // An overlay must also merge with the base (ADR-0022) — checked before
+    // the save, so an edit the base would refuse (a [gateway] the host
+    // config owns, say) changes nothing.
+    let effective = effective_policy(&vm, &policy, mode)
+        .map_err(|e| anyhow::anyhow!("edited policy is invalid (kept at {kept}): {e}"))?;
 
     // Saving replaces the whole file, so anything written while the editor was
     // open would be lost: refuse instead. The version is tool-managed; the user's
@@ -1627,9 +1803,8 @@ fn policy_edit(vm: String) -> anyhow::Result<()> {
     file.set_version(prior + 1);
     file.save(&vm)?;
     let _ = std::fs::remove_file(&copy);
-    let policy = file.policy().map_err(|e| anyhow::anyhow!(e))?;
-    println!("saved edited policy v{} for '{vm}'", policy.version);
-    push_live(&vm, &policy)
+    println!("saved edited policy v{} for '{vm}'", effective.version);
+    push_live(&vm, &effective)
 }
 
 /// A connect error meaning "no live supervisor": no socket file (`NotFound`) or a

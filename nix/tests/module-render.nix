@@ -74,6 +74,13 @@ let
       (moduleEval.options.minnixsoda.vms.type.getSubOptions [ ]).gateway.type.getSubOptions [ ]
     )
   );
+  # The policy submodule's own surface, the same way — this commit adds
+  # `allowRuntimeOverlays` to it (ADR-0022's base ∪ overlay).
+  policyOptionNames = builtins.filter (o: o != "_module") (
+    builtins.attrNames (
+      (moduleEval.options.minnixsoda.vms.type.getSubOptions [ ]).policy.type.getSubOptions [ ]
+    )
+  );
 
   surfaceAssertions =
     let
@@ -127,6 +134,18 @@ let
       {
         assertion = builtins.all (o: builtins.elem o vmOptionNames) commit2;
         message = "minnixsoda.vms.<name> lost its policy option: ${toString vmOptionNames}";
+      }
+      {
+        # The policy surface this commit renders (ADR-0022): the base
+        # rules/blocklist/profiles, plus the overlay switch.
+        assertion =
+          policyOptionNames == [
+            "allowRuntimeOverlays"
+            "blocklist"
+            "profiles"
+            "rules"
+          ];
+        message = "minnixsoda.vms.<name>.policy must expose exactly allowRuntimeOverlays+blocklist+profiles+rules: ${toString policyOptionNames}";
       }
       {
         assertion = builtins.all (o: builtins.elem o vmOptionNames) commit4;
@@ -694,6 +713,10 @@ in
             ];
           };
         };
+        # Runtime policy overlays allowed (ADR-0022's base ∪ overlay): the
+        # definition carries `allowRuntimeOverlays = true`, and the base is
+        # otherwise the declared deny-by-default.
+        ovd.policy.allowRuntimeOverlays = true;
       };
 
       # Host-declared providers (ADR-0022): the full surface, an env
@@ -773,6 +796,12 @@ in
                 "/etc/minnixsoda/vms/nixed/guest/configuration.nix",
                 "/etc/minnixsoda/vms/nixed/guest/nixpkgs",
                 "/etc/minnixsoda/vms/nixed/policy.toml",
+                "/etc/minnixsoda/vms/ovd",
+                "/etc/minnixsoda/vms/ovd/definition.toml",
+                "/etc/minnixsoda/vms/ovd/guest",
+                "/etc/minnixsoda/vms/ovd/guest/configuration.nix",
+                "/etc/minnixsoda/vms/ovd/guest/nixpkgs",
+                "/etc/minnixsoda/vms/ovd/policy.toml",
             ]) + "\n"
             assert listing == expected, listing
 
@@ -786,12 +815,14 @@ in
                 'disk = "8G"\n'
                 'homeDisk = "1G"\n'
                 'persist = "home"\n'
+                'allowRuntimeOverlays = false\n'
             )
             assert machine.succeed(
                 "cat /etc/minnixsoda/vms/agent/definition.toml") == expected_agent
             # Defaults render as `create` would record them; homeDisk is never
             # null (default 1G), so it renders explicitly — the CLI omits it and
-            # applies the same default on read.
+            # applies the same default on read. An unset policy leaves
+            # allowRuntimeOverlays at its false default.
             expected_beta = (
                 'name = "beta"\n'
                 'cpus = 2\n'
@@ -799,6 +830,7 @@ in
                 'disk = "8G"\n'
                 'homeDisk = "1G"\n'
                 'persist = "full"\n'
+                'allowRuntimeOverlays = false\n'
             )
             assert machine.succeed(
                 "cat /etc/minnixsoda/vms/beta/definition.toml") == expected_beta
@@ -813,9 +845,24 @@ in
                 'disk = "8GiB"\n'
                 'homeDisk = "512MiB"\n'
                 'persist = "full"\n'
+                'allowRuntimeOverlays = false\n'
             )
             assert machine.succeed(
                 "cat /etc/minnixsoda/vms/gamma/definition.toml") == expected_gamma
+            # The overlay switch renders as the boolean the CLI's definition
+            # contract pins (crates/common/src/definition.rs,
+            # roundtrip_pins_the_file_contract).
+            expected_ovd = (
+                'name = "ovd"\n'
+                'cpus = 2\n'
+                'mem = "2048M"\n'
+                'disk = "8G"\n'
+                'homeDisk = "1G"\n'
+                'persist = "full"\n'
+                'allowRuntimeOverlays = true\n'
+            )
+            assert machine.succeed(
+                "cat /etc/minnixsoda/vms/ovd/definition.toml") == expected_ovd
 
         with subtest("provider files are byte-compatible with ProviderSpec"):
             # The Rust side of the same contract:
@@ -1004,12 +1051,12 @@ in
         with subtest("everything is a symlink into the store"):
             # /etc/<path> → /etc/static/<path> → the store (NixOS's classic
             # indirection), so resolve the whole chain.
-            for vm in ["agent", "beta", "gamma", "gwd", "nixed"]:
+            for vm in ["agent", "beta", "gamma", "gwd", "nixed", "ovd"]:
                 for f in ["definition.toml", "policy.toml", "guest/configuration.nix"]:
                     target = machine.succeed(
                         "readlink -f /etc/minnixsoda/vms/{}/{}".format(vm, f)).strip()
                     assert target.startswith("/nix/store/"), (vm, f, target)
-            for vm in ["agent", "beta", "gamma", "gwd"]:
+            for vm in ["agent", "beta", "gamma", "gwd", "ovd"]:
                 pin = machine.succeed(
                     "readlink -f /etc/minnixsoda/vms/{}/guest/nixpkgs".format(vm)).strip()
                 assert pin.startswith("/nix/store/"), (vm, pin)
