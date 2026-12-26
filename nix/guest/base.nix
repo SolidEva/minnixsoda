@@ -415,6 +415,20 @@
   services.getty.autologinUser = lib.mkDefault "root";
   documentation.enable = lib.mkDefault false;
   documentation.nixos.enable = lib.mkDefault false;
+  # Fast DHCP from passt: the lease round-trip itself is instant (passt answers
+  # in milliseconds), but dhcpcd's own ceremony held the guest's address for
+  # ~6 s — ARP duplicate-address probing of the offered address, a random
+  # pre-solicit delay, and IPv6 router/DHCPv6 solicitation. None of it can pay
+  # off here: passt hands this address to this one guest on a netns-private
+  # link, so it cannot conflict, and the netns has no IPv6 (its only RA is
+  # passt's unusable one). All of it delays the moment the SSH forward and
+  # egress start working, i.e. when `soda start` reports the VM up.
+  networking.dhcpcd.extraConfig = ''
+    ipv4only
+    noarp
+    nodelay
+  '';
+
   networking.hostName = lib.mkDefault "minnixsoda-guest";
 
   system.stateVersion = lib.mkDefault "24.11";
