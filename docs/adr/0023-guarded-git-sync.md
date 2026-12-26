@@ -136,6 +136,11 @@ configures (and re-points, with `--force`) the remote; `git push`/`git pull`
 call the same idempotent setup internally, so a fresh repo needs no separate
 `git-remote` step.
 
+*Amended 2026-12-26:* the `soda git-remote` command has been removed; the
+`git push`/`git pull` commands perform that idempotent remote setup
+(including the `--force` repoint of a foreign remote) themselves, so there
+is no separate configuration command anymore.
+
 ## Consequences
 
 - **Positive:** The common "move a branch between host and guest" case is one

@@ -33,6 +33,11 @@ minnixsoda does not wrap push or pull itself. The guest's `/var/work/project`
 tree, made push-safe with `receive.denyCurrentBranch = updateInstead` (git
 ≥2.4).
 
+*Amended 2026-12-26:* the `soda git-remote` command no longer exists — the
+guarded sync commands of [ADR-0023](0023-guarded-git-sync.md) run the same
+idempotent remote setup themselves, and unwrapped `git push`/`git pull`
+against a remote already configured that way keep working.
+
 ## Details
 
 ### Why `ext::`, not a baked-in `ssh://` URL

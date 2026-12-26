@@ -1,9 +1,10 @@
 //! Git-native host↔guest sync (ADR-0013, ADR-0023): the host's own `git`
 //! treats a VM as a plain remote via git's `ext::` helper, routed through the
-//! same hardened SSH identity as `soda ssh`/sync (ADR-0011). `soda git-remote`
-//! configures the remote; `soda git push`/`soda git pull` are the guarded
-//! sync commands that move a branch between the host checkout and the guest
-//! work dir without ever mixing uncommitted state across the boundary. A
+//! same hardened SSH identity as `soda ssh`/sync (ADR-0011). The sync
+//! commands configure the remote themselves; `soda git push`/`soda git
+//! pull` are the guarded sync commands that move a branch between the host
+//! checkout and the guest work dir without ever mixing uncommitted state
+//! across the boundary. A
 //! guest work dir that isn't a git repo yet is initialized by `git push`
 //! itself — the boot-time `minnixsoda-git-init` is a convenience, not a
 //! precondition.
@@ -73,34 +74,11 @@ fn build_proxy_argv(vm: &str, ep: &SshEndpoint, user: &str, service: &str) -> Ve
     argv
 }
 
-/// `soda git-remote`: configure (add/repoint) or remove the cwd repo's
-/// `<vm>` remote. Idempotent — see `plan_remote_write`.
-pub fn git_remote(vm: &str, user: &str, force: bool, remove: bool) -> anyhow::Result<()> {
-    if remove {
-        run_git(&["remote", "remove", vm])?;
-        println!("removed remote '{vm}'");
-        return Ok(());
-    }
-    let existing = current_remote_url(vm)?;
-    let already = existing.as_deref() == Some(remote_ext_url(vm, user).as_str());
-    ensure_remote(vm, user, force)?;
-    if already {
-        println!("remote '{vm}' already configured for minnixsoda");
-    } else {
-        println!(
-            "added remote '{vm}' -> {}\n\
-             now: soda git push {vm} [branch] / soda git pull {vm} [branch]",
-            remote_ext_url(vm, user)
-        );
-    }
-    Ok(())
-}
-
 /// Make sure the cwd repo's `<vm>` remote is configured the way
 /// minnixsoda wants it (the `ext::` URL, the push refspec, the `ext`
-/// transport opt-in) — the shared setup behind `git-remote` and the
-/// `git push`/`git pull` sync commands. `force` repoints a non-minnixsoda
-/// remote of the same name; without it, that is an error. Idempotent.
+/// transport opt-in) — the shared setup the `git push`/`git pull` sync
+/// commands run themselves. `force` repoints a non-minnixsoda remote of the
+/// same name; without it, that is an error. Idempotent.
 pub fn ensure_remote(vm: &str, user: &str, force: bool) -> anyhow::Result<()> {
     let desired = remote_ext_url(vm, user);
     let existing = current_remote_url(vm)?;
@@ -657,8 +635,8 @@ const HOST_PUSH_REFSPEC: &str = "+refs/heads/*:refs/remotes/host/*";
 /// Pin `remote.<vm>.push` to [`HOST_PUSH_REFSPEC`]. git consults it both for a
 /// bare `git push <vm>` and to map the `<dst>` of `git push <vm> <branch>`, so
 /// both forms land in `host/*`. `--replace-all` keeps re-runs idempotent and
-/// upgrades remotes configured before this refspec existed (re-running
-/// `git-remote` on them hits the NoOp branch, then lands here).
+/// upgrades remotes configured before this refspec existed (re-running the
+/// sync commands on them hits the NoOp branch, then lands here).
 fn set_host_push_refspec(vm: &str) -> anyhow::Result<()> {
     let key = format!("remote.{vm}.push");
     run_git(&[
@@ -673,14 +651,14 @@ fn set_host_push_refspec(vm: &str) -> anyhow::Result<()> {
 /// git refuses the `ext` transport by default (it can run an arbitrary
 /// command, so git treats it like `fd`: opt-in only) — without this, every
 /// unwrapped `git push <vm>` / `git pull <vm>` ADR-0013 promises would fail
-/// with "transport 'ext' not allowed". `git-remote` is the one place minnixsoda
+/// with "transport 'ext' not allowed". `ensure_remote` is the one place minnixsoda
 /// creates such a remote, so it's the right place to opt the repo in, scoped
 /// to local config rather than the user's global git config.
 fn allow_ext_protocol() -> anyhow::Result<()> {
     run_git(&["config", "--local", "protocol.ext.allow", "always"])
 }
 
-/// What `git_remote` should do, given the remote's current URL (`None` if it
+/// What `ensure_remote` should do, given the remote's current URL (`None` if it
 /// doesn't exist yet). Pure; unit-tested without touching git (mirrors
 /// `sync.rs::plan_pull`'s injected-decision test style).
 fn plan_remote_write(existing: Option<&str>, desired: &str, force: bool) -> RemoteAction {

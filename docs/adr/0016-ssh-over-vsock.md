@@ -71,6 +71,11 @@ Host minnixsoda-<vm>
 If the VM is down, the error still comes from the ProxyCommand ("socket not
 found"), not a connection refused on some port.
 
+*Note (2026-12-26):* `soda git-remote` has since been removed (the sync
+commands of [ADR-0023](0023-guarded-git-sync.md) run the remote setup
+themselves), so this step and the migration path under Consequences would
+need to be redone without it.
+
 ## Consequences
 
 - **Positive:**

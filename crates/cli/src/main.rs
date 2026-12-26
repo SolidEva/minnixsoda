@@ -128,19 +128,6 @@ enum Cmd {
         #[arg(long = "dont-use-gitignore")]
         dont_use_gitignore: bool,
     },
-    /// configure the VM `name` as a git remote in the cwd's repo
-    GitRemote {
-        #[arg(add = ArgValueCandidates::new(complete::vms))]
-        name: String,
-        #[arg(long, short = 'l', default_value = "root")]
-        user: String,
-        /// repoint an existing remote of the same name at minnixsoda's URL
-        #[arg(long)]
-        force: bool,
-        /// remove the configured remote instead of adding/updating it
-        #[arg(long)]
-        remove: bool,
-    },
     /// guarded git sync with a running VM's work dir (ADR-0023)
     Git {
         #[command(subcommand)]
@@ -475,12 +462,6 @@ fn main() -> anyhow::Result<()> {
             mode,
             no_gitignore: dont_use_gitignore,
         }),
-        Cmd::GitRemote {
-            name,
-            user,
-            force,
-            remove,
-        } => git::git_remote(&name, &user, force, remove),
         Cmd::Git { action } => match action {
             GitAction::Push {
                 name,
